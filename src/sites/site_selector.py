@@ -4,6 +4,7 @@ reduce Earth Engine images over a site, cut a site into pieces for intactness, a
 build simple rectangles to select input images with.
 """
 
+import json
 import math
 
 import ee
@@ -149,3 +150,19 @@ def site_chunks(geom, chunk_km=INTACTNESS_CHUNK_KM):
         if polygons:
             chunks.append(ee_geometry(shapely.MultiPolygon(polygons)))
     return chunks
+
+
+def gdf_to_ee(gdf, geodesic=True):
+    """Earth Engine FeatureCollection of a GeoDataFrame (reprojected to EPSG:4326)."""
+    geojson = json.loads(gdf.to_crs(4326).to_json(drop_id=True))
+    for feature in geojson["features"]:
+        if feature["geometry"]["type"] != "Point":
+            feature["geometry"]["geodesic"] = geodesic
+    return ee.FeatureCollection(geojson)
+
+
+def ee_to_gdf(fc):
+    """GeoDataFrame (EPSG:4326) of an Earth Engine FeatureCollection."""
+    return ee.data.computeFeatures(
+        {"expression": fc, "fileFormat": "GEOPANDAS_GEODATAFRAME"}
+    ).set_crs(epsg=4326)

@@ -3,11 +3,10 @@ Load candidate treatment and control cells for a single site and build a Feature
 """
 
 import pandas as pd
-import geemap
 import geopandas as gpd
 import ee
 
-from sites.site_selector import ee_geometry, load_sites
+from sites.site_selector import ee_geometry, gdf_to_ee, load_sites
 from utils.variables import TREATMENT_CELLS, CONTROL_CELLS
 
 
@@ -70,7 +69,7 @@ def load_site_cells(site_id, treatment_cells=None, control_cells=None):
         cells_fc = ee.FeatureCollection([])
     else:
         all_cells["label"] = None
-        cells_fc = geemap.geopandas_to_ee(all_cells)
+        cells_fc = gdf_to_ee(all_cells)
 
     return {
         "site_id": site_id,

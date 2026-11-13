@@ -24,7 +24,6 @@ _SRC = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_SRC))
 
 import ee
-import geemap
 import geopandas as gpd
 import pandas as pd
 
@@ -36,7 +35,7 @@ from utils.variables import (
 )
 
 from sites.dropped_sites import failed_reason, load_dropped_before, record_dropped
-from sites.site_selector import bounds_region, load_start_yrs
+from sites.site_selector import bounds_region, load_start_yrs, ee_to_gdf, gdf_to_ee
 from utils.retries import (
     has_error,
     load_succeeded_rows,
@@ -104,7 +103,7 @@ def fill_site_row(row, site_id, START_YR):
             f"No match outputs at {matched_cells_path}; run MDM_match_cells.py "
             "with save_match_outputs = True"
         ) from None
-    matched_cells = geemap.geopandas_to_ee(matched_cells_gdf)
+    matched_cells = gdf_to_ee(matched_cells_gdf)
     # Input images are read within the cells and the intactness kernel's reach
     inputs_region = bounds_region(matched_cells_gdf.geometry.values, KERNEL_RADIUS_M)
 
@@ -147,11 +146,8 @@ def fill_site_row(row, site_id, START_YR):
     )
     scored = condition_analyzer.calc_condition_score_per_cell(scored)
 
-    # Download the scores once (same as geemap.ee_to_gdf, without its extra
-    # request for the CRS)
-    scored_gdf = ee.data.computeFeatures(
-        {"expression": scored, "fileFormat": "GEOPANDAS_GEODATAFRAME"}
-    ).set_crs(epsg=4326)
+    # Download the scores once
+    scored_gdf = ee_to_gdf(scored)
 
     # Calculate relative effectiveness, unadjusted and regression adjusted
     match_df = build_match_df_with_score_diffs(

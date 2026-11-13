@@ -2,11 +2,11 @@
 Site-level relative effectiveness from matched treatment and control cell scores.
 """
 
-import geemap
 import numpy as np
 import pandas as pd
 
 from matching.diagnostics import calc_match_weights
+from sites.site_selector import ee_to_gdf
 from utils.variables import (
     COVARIATES,
     REG_ADJ_MIN_CONTROLS_PER_COVARIATE,
@@ -42,7 +42,7 @@ def build_match_df_with_score_diffs(scored, match_table: pd.DataFrame) -> pd.Dat
     Also adds pair_habitat_weight, the lower of the two cells' start-habitat proportions.
     scored: an ee.FeatureCollection or an already downloaded (Geo)DataFrame.
     """
-    score_gdf = scored if isinstance(scored, pd.DataFrame) else geemap.ee_to_gdf(scored)
+    score_gdf = scored if isinstance(scored, pd.DataFrame) else ee_to_gdf(scored)
     cell_cols = SCORE_COLS + [START_HABITAT_COL]
     scores = score_gdf[["cell_ID"] + cell_cols].drop_duplicates("cell_ID").copy()
     scores["cell_ID"] = scores["cell_ID"].astype(int)
