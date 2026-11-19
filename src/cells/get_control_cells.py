@@ -59,11 +59,14 @@ ANTIMERIDIAN_MARGIN = 1.1
 
 def init_ee(project):
     """
-    Initialize Earth Engine, authenticating if needed, with set_request_limits.
+    Initialize Earth Engine with a request deadline. Authenticates first if needed, but
+    only in an interactive terminal; elsewhere (e.g. Cloud Run) the error is raised.
     """
     try:
         ee.Initialize(project=project)
     except Exception:
+        if not sys.stdin.isatty():
+            raise
         ee.Authenticate()
         ee.Initialize(project=project)
     set_request_limits()

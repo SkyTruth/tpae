@@ -69,6 +69,7 @@ def extract_site_covariates(site_ids=None, overwrite=False, n_workers=EE_N_WORKE
     """
     # Imported here so the module can be imported (e.g. for cell_covariates_path)
     # without loading the Earth Engine pipeline
+    from cells.get_control_cells import init_ee
     from cells.load_all_cells import build_all_site_cells
     from sites.dropped_sites import (
         failed_reason,
@@ -90,9 +91,8 @@ def extract_site_covariates(site_ids=None, overwrite=False, n_workers=EE_N_WORKE
         stack_pixels,
     )
 
-    ee.Authenticate()
-    ee.Initialize(project=PROJECT)
     set_request_limits()
+    init_ee(PROJECT)
 
     listed = site_ids
     if site_ids is None:
