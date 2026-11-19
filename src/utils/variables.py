@@ -1,4 +1,6 @@
 import math
+import os
+import re
 
 PROJECT = "tpara-512319"
 GCS_BUCKET = "tpara"
@@ -232,10 +234,14 @@ SITE_GROUPS = {
     "BRA": [("ISO3", "==", "BRA")],
     "MEX": [("ISO3", "==", "MEX")],
 }
-# Active site group ("chunk_<n>" or a key of SITE_GROUPS): change this one value to
-# switch groups. The cleaned sites, treatment and control cells, and experiment outputs
-# are all tagged with it, so groups never overwrite each other
-SITE_GROUP = "chunk_0"
+# Active site group ("chunk_<n>" or a key of SITE_GROUPS), set with the SITE_GROUP
+# environment variable (default chunk_0). The cleaned sites, treatment and control cells,
+# and experiment outputs are all tagged with it, so groups never overwrite each other
+SITE_GROUP = os.environ.get("SITE_GROUP") or "chunk_0"
+if SITE_GROUP not in SITE_GROUPS and not re.fullmatch(r"chunk_\d+", SITE_GROUP):
+    raise ValueError(
+        f"Unknown SITE_GROUP {SITE_GROUP!r}; use chunk_<n> or one of {list(SITE_GROUPS)}"
+    )
 # Tolerance (m) for simplifying cleaned site boundaries
 SITE_SIMPLIFY_M = 15
 # WDPA realms (REALM) of the features used for sites; Marine is left out
