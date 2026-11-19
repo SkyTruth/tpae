@@ -1,0 +1,13 @@
+# Upload only what cloudbuild.yaml needs
+
+*
+!Dockerfile
+!.dockerignore
+!pyproject.toml
+!poetry.lock
+!cloudbuild.yaml
+!infra/
+!src/
+src/archive/
+src/disturbance/
+**/__pycache__/

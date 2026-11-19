@@ -1,0 +1,117 @@
+# Run the pipeline stage jobs in order for one site group, each after the last succeeds.
+# Each job has its own named step, so the console's graph and Steps tab show which job is
+# running. Every stage after clean_sites runs task_count tasks (one per chunk); how many
+# run at once is each job's parallelism, set in deploy_jobs.sh.
+#
+# Input: {"site_group": "BOL"}               every stage, one task each
+#        {"site_group": "BOL",
+#         "task_count": 40}                  40 tasks per stage after clean_sites
+#        {"site_group": "BOL",
+#         "stages": ["mdm-match-cells",
+#                    "relative-effectiveness"]}   only these stages (still in pipeline
+#                                                 order); the rest are skipped
+#
+# Stage names in "stages" are the Cloud Run job names (deploy_jobs.sh).
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - site_group: ${args.site_group}
+          - task_count: ${default(map.get(args, "task_count"), 1)}
+          - all_stages:
+              - clean-sites
+              - get-treatment-cells
+              - get-control-cells
+              - extract-cell-covariates
+              - mdm-match-cells
+              - absolute-effectiveness
+              - relative-effectiveness
+          - stages: ${default(map.get(args, "stages"), all_stages)}
+    - check_stages:
+        for:
+          value: stage
+          in: ${stages}
+          steps:
+            - check_stage:
+                switch:
+                  - condition: ${not(stage in all_stages)}
+                    raise: ${"Unknown stage " + stage + "; choose from the job names in deploy_jobs.sh"}
+
+    - clean_sites:
+        call: run_stage
+        args: {job: clean-sites, tasks: 1, site_group: "${site_group}", stages: "${stages}"}
+        result: clean_sites_run
+    - get_treatment_cells:
+        call: run_stage
+        args: {job: get-treatment-cells, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        result: get_treatment_cells_run
+    - get_control_cells:
+        call: run_stage
+        args: {job: get-control-cells, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        result: get_control_cells_run
+    - extract_cell_covariates:
+        call: run_stage
+        args: {job: extract-cell-covariates, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        result: extract_cell_covariates_run
+    - mdm_match_cells:
+        call: run_stage
+        args: {job: mdm-match-cells, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        result: mdm_match_cells_run
+    - absolute_effectiveness:
+        call: run_stage
+        args: {job: absolute-effectiveness, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        result: absolute_effectiveness_run
+    - relative_effectiveness:
+        call: run_stage
+        args: {job: relative-effectiveness, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        result: relative_effectiveness_run
+
+    - done:
+        return:
+          site_group: ${site_group}
+          task_count: ${task_count}
+          # Cloud Run execution of each stage, or "skipped"
+          executions:
+            clean-sites: ${clean_sites_run}
+            get-treatment-cells: ${get_treatment_cells_run}
+            get-control-cells: ${get_control_cells_run}
+            extract-cell-covariates: ${extract_cell_covariates_run}
+            mdm-match-cells: ${mdm_match_cells_run}
+            absolute-effectiveness: ${absolute_effectiveness_run}
+            relative-effectiveness: ${relative_effectiveness_run}
+
+# Run one Cloud Run job for the site group and wait for every task to finish, unless the
+# job isn't in the requested stages. Returns the job's execution name, or "skipped".
+run_stage:
+  params: [job, tasks, site_group, stages]
+  steps:
+    - check_requested:
+        switch:
+          - condition: ${not(job in stages)}
+            return: skipped
+    - log_start:
+        call: sys.log
+        args:
+          text: ${"Starting " + job + " for " + site_group + " with " + string(tasks) + " tasks"}
+    - run_job:
+        call: googleapis.run.v1.namespaces.jobs.run
+        args:
+          name: ${"namespaces/" + sys.get_env("GOOGLE_CLOUD_PROJECT_ID") + "/jobs/" + job}
+          location: ${sys.get_env("GOOGLE_CLOUD_LOCATION")}
+          body:
+            overrides:
+              taskCount: ${tasks}
+              containerOverrides:
+                - env:
+                    - name: SITE_GROUP
+                      value: ${site_group}
+          connector_params:
+            timeout: 604800  # wait up to 7 days for a stage
+        result: execution
+    - log_done:
+        call: sys.log
+        args:
+          text: ${"Finished " + job + " for " + site_group + " as execution " + execution.metadata.name}
+    - finished:
+        return: ${execution.metadata.name}

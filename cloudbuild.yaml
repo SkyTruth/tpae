@@ -1,0 +1,41 @@
+# Build the pipeline image, push it, and deploy the stage jobs and the workflow.
+# Run by hand from the repo root (see infra/README.md):
+#
+#   gcloud builds submit --project=tpara-512319 --region=us-central1 \
+#     --config=cloudbuild.yaml --substitutions=_TAG=$(git rev-parse --short HEAD)
+
+substitutions:
+  _REGION: us-central1
+  _REPO: tpara
+  _TAG: manual
+  _IMAGE: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/pipeline
+
+serviceAccount: projects/tpara-512319/serviceAccounts/tpara-build@tpara-512319.iam.gserviceaccount.com
+options:
+  logging: CLOUD_LOGGING_ONLY
+  dynamicSubstitutions: true
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: [build, -t, "${_IMAGE}:${_TAG}", -t, "${_IMAGE}:latest", .]
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: [push, --all-tags, "${_IMAGE}"]
+
+  - id: deploy-jobs
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args: [infra/deploy_jobs.sh, "${_IMAGE}:${_TAG}"]
+
+  - id: deploy-workflow
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - workflows
+      - deploy
+      - tpara-pipeline
+      - --location=${_REGION}
+      - --source=infra/pipeline.workflow.yaml
+      - --service-account=tpara-workflows@${PROJECT_ID}.iam.gserviceaccount.com

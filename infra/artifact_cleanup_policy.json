@@ -1,0 +1,12 @@
+[
+  {
+    "name": "delete-older-than-30-days",
+    "action": {"type": "Delete"},
+    "condition": {"tagState": "any", "olderThan": "30d"}
+  },
+  {
+    "name": "keep-7-most-recent",
+    "action": {"type": "Keep"},
+    "mostRecentVersions": {"keepCount": 7}
+  }
+]
