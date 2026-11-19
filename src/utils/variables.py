@@ -236,8 +236,17 @@ SITE_GROUPS = {
 }
 # Active site group ("chunk_<n>" or a key of SITE_GROUPS), set with the SITE_GROUP
 # environment variable (default chunk_0). The cleaned sites, treatment and control cells,
-# and experiment outputs are all tagged with it, so groups never overwrite each other
-SITE_GROUP = os.environ.get("SITE_GROUP") or "chunk_0"
+# and experiment outputs are all tagged with it, so groups never overwrite each other.
+# A Cloud Run job run over chunks sets CHUNK_IDS instead, a comma-separated list of
+# chunks: each task runs the chunk at its task index (CLOUD_RUN_TASK_INDEX)
+if os.environ.get("CHUNK_IDS"):
+    if os.environ.get("SITE_GROUP"):
+        raise ValueError("Set SITE_GROUP or CHUNK_IDS, not both")
+    _chunk_ids = os.environ["CHUNK_IDS"].split(",")
+    _task_index = int(os.environ.get("CLOUD_RUN_TASK_INDEX", 0))
+    SITE_GROUP = f"chunk_{_chunk_ids[_task_index].strip()}"
+else:
+    SITE_GROUP = os.environ.get("SITE_GROUP") or "chunk_0"
 if SITE_GROUP not in SITE_GROUPS and not re.fullmatch(r"chunk_\d+", SITE_GROUP):
     raise ValueError(
         f"Unknown SITE_GROUP {SITE_GROUP!r}; use chunk_<n> or one of {list(SITE_GROUPS)}"

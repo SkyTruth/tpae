@@ -1,25 +1,28 @@
 # Cloud infrastructure
 
-The pipeline runs as one Cloud Run Job per stage, all from the same image. Each job is
-named after its script, lowercased with hyphens for underscores (Cloud Run job names
-can't contain underscores): `clean-sites`, `get-treatment-cells`, `get-control-cells`,
-`extract-cell-covariates`, `mdm-match-cells`, `absolute-effectiveness`,
-`relative-effectiveness`. They live in project `tpara-512319`, region `us-central1`, and
-the Cloud Workflow `tpara-pipeline` runs them in order for one site group.
+The pipeline runs as one Cloud Run Job per script, all from the same image, in project
+`tpara-512319`, region `us-central1`. Each job is named after its script, lowercased
+with hyphens for underscores (Cloud Run job names can't contain underscores):
+`clean-sites`, `get-treatment-cells`, `get-control-cells`, `extract-cell-covariates`,
+`mdm-match-cells`, `absolute-effectiveness`, `relative-effectiveness`, `unchunker`, and
+`chunker`. The Cloud Workflow `tpara-pipeline` runs them in order.
 
 | File | Purpose |
 |---|---|
 | `../Dockerfile` | Pipeline image; runs `python <script>` |
 | `../cloudbuild.yaml` | Builds and pushes the image, deploys the jobs and the workflow |
-| `deploy_jobs.sh` | Stage list with each job's script, CPU and memory |
-| `pipeline.workflow.yaml` | Runs the stage jobs in order |
+| `deploy_jobs.sh` | Job list with each job's script, CPU, memory and parallelism |
+| `pipeline.workflow.yaml` | Runs the jobs in order |
 | `bootstrap.sh` | One-time project setup: APIs, image registry, service accounts, IAM |
+| `artifact_cleanup_policy.json` | Deletes images older than 30 days, keeping the 7 newest |
 
 ## One-time setup
 
 ```bash
 bash infra/bootstrap.sh
 ```
+
+Safe to re-run, e.g. after a permission is added to it.
 
 ## Deploy (after changing code or job settings)
 
@@ -29,31 +32,56 @@ From the repo root:
 gcloud builds submit --project=tpara-512319 --region=us-central1 --config=cloudbuild.yaml --substitutions=_TAG=$(git rev-parse --short HEAD)
 ```
 
+## Chunks
+
+Global runs are split into chunks of up to 700 sites. The `chunker` job divides every
+eligible WDPA site into chunks and writes `gs://tpara/chunks/site_chunks.parquet` (each
+site's chunk) and `gs://tpara/chunks/chunks.json` (`last_chunk_index`). Run it by hand
+before a run, once per WDPA release (re-running moves chunk boundaries):
+
+```bash
+gcloud run jobs execute chunker --project=tpara-512319 --region=us-central1 --tasks=1
+```
+
+In a chunk run, every stage runs one task per chunk. The workflow passes the chunks as
+`CHUNK_IDS` (e.g. `0,1,2`), and task `i` runs chunk `CHUNK_IDS[i]` as site group
+`chunk_<n>` (`src/utils/variables.py`). Each chunk's outputs are separate files, and
+`unchunker` merges every chunk into `gs://tpara/global_results/`.
+
 ## Run
 
-Whole pipeline for a site group (a group in `SITE_GROUPS` in `src/utils/variables.py`):
+Every chunk in `chunks.json`, then merge:
+
+```bash
+gcloud workflows run tpara-pipeline --project=tpara-512319 --location=us-central1 --data='{"chunks":"all"}'
+```
+
+Only some chunks, e.g. to test, or to re-run chunks that failed. `unchunker` checks that
+every chunk is complete before merging; `allow_partial` merges only the complete ones
+(`unchunker.py --allow-partial`):
+
+```bash
+gcloud workflows run tpara-pipeline --project=tpara-512319 --location=us-central1 --data='{"chunks":[0,1],"allow_partial":true}'
+```
+
+One site group from `SITE_GROUPS` instead of chunks, as one task per stage, without
+`unchunker`:
 
 ```bash
 gcloud workflows run tpara-pipeline --project=tpara-512319 --location=us-central1 --data='{"site_group":"BOL"}'
 ```
 
-Split each stage after `clean-sites` into tasks, one per chunk of sites (each task reads its
-chunk number from `CLOUD_RUN_TASK_INDEX`):
+Only some stages, with either of the above (they still run in pipeline order; the others
+show as skipped), e.g. after `absolute-effectiveness` failed for chunk 3:
 
 ```bash
-gcloud workflows run tpara-pipeline --project=tpara-512319 --location=us-central1 --data='{"site_group":"BOL","task_count":40}'
+gcloud workflows run tpara-pipeline --project=tpara-512319 --location=us-central1 --data='{"chunks":[3],"stages":["absolute-effectiveness","relative-effectiveness","unchunker"]}'
 ```
 
-Only some stages (they still run in pipeline order; the others show as skipped):
+One job on its own:
 
 ```bash
-gcloud workflows run tpara-pipeline --project=tpara-512319 --location=us-central1 --data='{"site_group":"BOL","stages":["mdm-match-cells","absolute-effectiveness","relative-effectiveness"]}'
-```
-
-One stage on its own:
-
-```bash
-gcloud run jobs execute absolute-effectiveness --project=tpara-512319 --region=us-central1 --tasks=1 --update-env-vars=SITE_GROUP=BOL
+gcloud run jobs execute absolute-effectiveness --project=tpara-512319 --region=us-central1 --tasks=1 --update-env-vars=SITE_GROUP=chunk_3
 ```
 
 Always pass `--tasks` when running a job by hand. Without it the job uses its default
@@ -66,20 +94,21 @@ Cloud Run Jobs page.
 
 ## Tasks and parallelism
 
-Each stage runs as one job execution of `task_count` tasks. Stages run one after
-another, and a stage starts only when every task of the one before has finished. How
-many tasks of a stage run at once is set per job in `deploy_jobs.sh`:
+Each stage runs as one job execution, with one task per chunk. Stages run one after
+another, and a stage starts only when every task of the one before has finished. If a
+chunk's task still fails after its one retry, the stage's other chunks finish, then the
+workflow stops; re-run that chunk from that stage as above. How many tasks of a stage
+run at once is set per job in `deploy_jobs.sh`:
 
 | Job | Tasks at once | Why |
 |---|---|---|
-| `clean-sites` | 1 (always one task) | Plans the run |
-| Earth Engine stages: `get-treatment-cells`, `get-control-cells`, `extract-cell-covariates`, `absolute-effectiveness`, `relative-effectiveness` | 1 | Stays under the Earth Engine concurrent request limit |
+| Earth Engine stages: `clean-sites`, `get-treatment-cells`, `get-control-cells`, `extract-cell-covariates`, `absolute-effectiveness`, `relative-effectiveness` | 1 | Stays under the Earth Engine concurrent request limit |
 | `mdm-match-cells` | 10 | No Earth Engine requests; CPU only |
+| `unchunker`, `chunker` | 1 (always one task) | Work on every chunk at once |
 
 ## Limits
 
-- Until the scripts read `CLOUD_RUN_TASK_INDEX`, run with `task_count` 1: every task
-  would otherwise process the whole site group.
-- Each task must finish within the 24 h task timeout.
+- Each task must finish within the 24 h task timeout, and the workflow waits up to 7 days
+  for a stage.
 - Earth Engine allows 40 concurrent requests per project, shared by everything running
   in it, including local runs.

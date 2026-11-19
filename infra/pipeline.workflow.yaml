@@ -1,24 +1,27 @@
-# Run the pipeline stage jobs in order for one site group, each after the last succeeds.
+# Run the pipeline stage jobs in order, each after every task of the last has succeeded.
 # Each job has its own named step, so the console's graph and Steps tab show which job is
-# running. Every stage after clean_sites runs task_count tasks (one per chunk); how many
-# run at once is each job's parallelism, set in deploy_jobs.sh.
+# running. How many tasks of a stage run at once is the job's parallelism
+# (deploy_jobs.sh).
 #
-# Input: {"site_group": "BOL"}               every stage, one task each
-#        {"site_group": "BOL",
-#         "task_count": 40}                  40 tasks per stage after clean_sites
-#        {"site_group": "BOL",
-#         "stages": ["mdm-match-cells",
-#                    "relative-effectiveness"]}   only these stages (still in pipeline
-#                                                 order); the rest are skipped
-#
-# Stage names in "stages" are the Cloud Run job names (deploy_jobs.sh).
+# Over chunks (written beforehand by the chunker job to gs://tpara/chunks/), one task per
+# chunk in every stage, then unchunker merges every chunk into global_results/:
+#   {"chunks": "all"}                    every chunk in chunks.json
+#   {"chunks": [3, 17]}                  only these chunks, e.g. to re-run failed ones
+#   {"chunks": [0], "allow_partial": true}
+#                                        unchunker merges the chunks that are complete
+#                                        (unchunker --allow-partial)
+# Or one site group from SITE_GROUPS, one task per stage, without unchunker:
+#   {"site_group": "BOL"}
+# Either can add "stages": a list of job names to run (in pipeline order); the rest are
+# skipped, e.g. {"chunks": [3], "stages": ["absolute-effectiveness", "unchunker"]}.
 main:
   params: [args]
   steps:
     - init:
         assign:
-          - site_group: ${args.site_group}
-          - task_count: ${default(map.get(args, "task_count"), 1)}
+          - chunks: ${map.get(args, "chunks")}
+          - site_group: ${map.get(args, "site_group")}
+          - allow_partial: ${default(map.get(args, "allow_partial"), false)}
           - all_stages:
               - clean-sites
               - get-treatment-cells
@@ -27,7 +30,19 @@ main:
               - mdm-match-cells
               - absolute-effectiveness
               - relative-effectiveness
+              - unchunker
           - stages: ${default(map.get(args, "stages"), all_stages)}
+          # Set below, for a chunk run or a site group run
+          - tasks: 1
+          - job_env: []
+          - run_unchunker: false
+          - run_label: ""
+    - check_input:
+        switch:
+          - condition: ${(chunks == null) == (site_group == null)}
+            steps:
+              - input_error:
+                  raise: 'Give either "chunks" or "site_group"'
     - check_stages:
         for:
           value: stage
@@ -36,41 +51,135 @@ main:
             - check_stage:
                 switch:
                   - condition: ${not(stage in all_stages)}
-                    raise: ${"Unknown stage " + stage + "; choose from the job names in deploy_jobs.sh"}
+                    steps:
+                      - stage_error:
+                          raise: ${"Unknown stage " + stage + "; use the job names in deploy_jobs.sh"}
+
+    - choose_run:
+        switch:
+          - condition: ${site_group != null}
+            steps:
+              - site_group_run:
+                  assign:
+                    - job_env: [{name: SITE_GROUP, value: "${site_group}"}]
+                    - run_label: ${"site group " + site_group}
+          - condition: true
+            steps:
+              - read_chunks:
+                  call: googleapis.storage.v1.objects.get
+                  args:
+                    bucket: tpara
+                    object: ${text.url_encode("chunks/chunks.json")}
+                    alt: media
+                  result: chunks_meta
+              - last_chunk:
+                  assign:
+                    - last_chunk_index: ${chunks_meta.last_chunk_index}
+                    - chunk_list: []
+              - all_or_listed:
+                  # Type first: comparing a list with a string is an error
+                  switch:
+                    - condition: ${get_type(chunks) == "list"}
+                      steps:
+                        - listed_chunks:
+                            for:
+                              value: chunk
+                              in: ${chunks}
+                              steps:
+                                - check_chunk_type:
+                                    switch:
+                                      - condition: ${get_type(chunk) != "integer"}
+                                        steps:
+                                          - chunk_type_error:
+                                              raise: ${"Chunk " + json.encode_to_string(chunk) + " is not a whole number"}
+                                - check_chunk_range:
+                                    switch:
+                                      - condition: ${chunk < 0 or chunk > last_chunk_index}
+                                        steps:
+                                          - chunk_range_error:
+                                              raise: ${"Chunk " + string(chunk) + " is not from 0 to " + string(last_chunk_index) + " (chunks.json)"}
+                                - add_listed_chunk:
+                                    assign:
+                                      - chunk_list: ${list.concat(chunk_list, chunk)}
+                    - condition: ${get_type(chunks) == "string" and chunks == "all"}
+                      steps:
+                        - every_chunk:
+                            for:
+                              value: chunk
+                              range: ${[0, last_chunk_index]}
+                              steps:
+                                - add_chunk:
+                                    assign:
+                                      - chunk_list: ${list.concat(chunk_list, chunk)}
+                    - condition: true
+                      steps:
+                        - chunks_error:
+                            raise: '"chunks" must be "all" or a list of chunk indexes'
+              - join_chunks:
+                  assign:
+                    - chunk_ids: ""
+              - join_chunk_ids:
+                  for:
+                    value: chunk
+                    in: ${chunk_list}
+                    steps:
+                      - add_chunk_id:
+                          assign:
+                            - chunk_ids: ${if(chunk_ids == "", string(chunk), chunk_ids + "," + string(chunk))}
+              - chunk_run:
+                  assign:
+                    - tasks: ${len(chunk_list)}
+                    - job_env: [{name: CHUNK_IDS, value: "${chunk_ids}"}]
+                    - run_unchunker: true
+                    - run_label: ${"chunks " + chunk_ids}
+              - log_chunks:
+                  call: sys.log
+                  args:
+                    text: ${"Running " + string(tasks) + " of chunks 0-" + string(last_chunk_index) + " (" + chunk_ids + ")"}
 
     - clean_sites:
         call: run_stage
-        args: {job: clean-sites, tasks: 1, site_group: "${site_group}", stages: "${stages}"}
+        args: {job: clean-sites, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
         result: clean_sites_run
     - get_treatment_cells:
         call: run_stage
-        args: {job: get-treatment-cells, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        args: {job: get-treatment-cells, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
         result: get_treatment_cells_run
     - get_control_cells:
         call: run_stage
-        args: {job: get-control-cells, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        args: {job: get-control-cells, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
         result: get_control_cells_run
     - extract_cell_covariates:
         call: run_stage
-        args: {job: extract-cell-covariates, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        args: {job: extract-cell-covariates, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
         result: extract_cell_covariates_run
     - mdm_match_cells:
         call: run_stage
-        args: {job: mdm-match-cells, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        args: {job: mdm-match-cells, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
         result: mdm_match_cells_run
     - absolute_effectiveness:
         call: run_stage
-        args: {job: absolute-effectiveness, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        args: {job: absolute-effectiveness, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
         result: absolute_effectiveness_run
     - relative_effectiveness:
         call: run_stage
-        args: {job: relative-effectiveness, tasks: "${task_count}", site_group: "${site_group}", stages: "${stages}"}
+        args: {job: relative-effectiveness, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
         result: relative_effectiveness_run
+    # Merges every chunk in chunks.json, not only the ones run here; one task
+    - unchunker:
+        call: run_stage
+        args:
+          job: unchunker
+          tasks: 1
+          job_env: []
+          args: ${if(allow_partial, ["src/sites/unchunker.py", "--allow-partial"], null)}
+          label: ${if(allow_partial, "every complete chunk", "every chunk")}
+          stages: ${if(run_unchunker, stages, [])}
+        result: unchunker_run
 
     - done:
         return:
-          site_group: ${site_group}
-          task_count: ${task_count}
+          run: ${run_label}
           # Cloud Run execution of each stage, or "skipped"
           executions:
             clean-sites: ${clean_sites_run}
@@ -80,20 +189,35 @@ main:
             mdm-match-cells: ${mdm_match_cells_run}
             absolute-effectiveness: ${absolute_effectiveness_run}
             relative-effectiveness: ${relative_effectiveness_run}
+            unchunker: ${unchunker_run}
 
-# Run one Cloud Run job for the site group and wait for every task to finish, unless the
-# job isn't in the requested stages. Returns the job's execution name, or "skipped".
+# Run one Cloud Run job with tasks tasks and the job_env (and args, if given) overrides, and
+# wait for every task to finish, unless the job isn't in stages. Returns the job's
+# execution name, or "skipped".
 run_stage:
-  params: [job, tasks, site_group, stages]
+  params: [job, tasks, job_env, label, stages, args: null]
   steps:
     - check_requested:
         switch:
           - condition: ${not(job in stages)}
-            return: skipped
+            steps:
+              - skip:
+                  return: skipped
     - log_start:
         call: sys.log
         args:
-          text: ${"Starting " + job + " for " + site_group + " with " + string(tasks) + " tasks"}
+          text: ${"Starting " + job + " for " + label + " with " + string(tasks) + " task(s)"}
+    - container_overrides:
+        assign:
+          - container:
+              env: ${job_env}
+    - add_args:
+        switch:
+          - condition: ${args != null}
+            steps:
+              - set_args:
+                  assign:
+                    - container.args: ${args}
     - run_job:
         call: googleapis.run.v1.namespaces.jobs.run
         args:
@@ -103,15 +227,13 @@ run_stage:
             overrides:
               taskCount: ${tasks}
               containerOverrides:
-                - env:
-                    - name: SITE_GROUP
-                      value: ${site_group}
+                - ${container}
           connector_params:
             timeout: 604800  # wait up to 7 days for a stage
         result: execution
     - log_done:
         call: sys.log
         args:
-          text: ${"Finished " + job + " for " + site_group + " as execution " + execution.metadata.name}
+          text: ${"Finished " + job + " for " + label + " as execution " + execution.metadata.name}
     - finished:
         return: ${execution.metadata.name}

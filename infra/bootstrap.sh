@@ -53,8 +53,10 @@ project_roles "$PIPELINE_SA" \
 gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
   --member="serviceAccount:$PIPELINE_SA" --role=roles/storage.objectAdmin >/dev/null
 
-# Workflow: run the jobs with per-run overrides, logs
+# Workflow: run the jobs with per-run overrides, read the chunk list (chunks.json), logs
 project_roles "$WORKFLOWS_SA" roles/run.developer roles/logging.logWriter
+gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
+  --member="serviceAccount:$WORKFLOWS_SA" --role=roles/storage.objectViewer >/dev/null
 
 # Cloud Build: read the uploaded source, push images, deploy jobs and the workflow, logs
 project_roles "$BUILD_SA" \
