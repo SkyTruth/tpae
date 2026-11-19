@@ -78,7 +78,7 @@ def extract_site_covariates(site_ids=None, overwrite=False, n_workers=EE_N_WORKE
         report_dropped,
     )
     from sites.site_selector import load_site_ids
-    from utils.retries import report_failures, set_request_limits, with_retries
+    from utils.retries import report_failures, with_retries
     from covariates.export_covariate_stack import (
         covariate_stack_updated,
         load_covariate_stack,
@@ -91,7 +91,6 @@ def extract_site_covariates(site_ids=None, overwrite=False, n_workers=EE_N_WORKE
         stack_pixels,
     )
 
-    set_request_limits()
     init_ee(PROJECT)
 
     listed = site_ids
