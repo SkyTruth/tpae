@@ -32,8 +32,10 @@ def site_tiers(sites, rules):
     """Each site's classes, levels and tier.
 
     sites columns: condition, loss_pct_site_per_year, balanced (all covariates
-    balanced), n_matched_treat, mean_pair_habitat_weight, effective_loss_pairs, and
-    the CI bounds condition_lo, condition_hi, loss_lo, loss_hi (loss per year).
+    balanced), representative (matched cells represent the site), scores_in_range
+    (adjusted relative scores within −1 to 1), n_matched_treat,
+    mean_pair_habitat_weight, effective_loss_pairs, and the CI bounds condition_lo,
+    condition_hi, loss_lo, loss_hi (loss per year).
     rules keys: condition_cutoff, loss_cutoff_pct (% of site per year),
     condition_delta, loss_delta_factor (multiplies relative loss δ; 1 in the plan),
     min_matched_treat, min_effective_loss_pairs.
@@ -47,7 +49,12 @@ def site_tiers(sites, rules):
         "absolute_loss_good"
     ].astype(int)
 
-    gate = sites["balanced"] & (sites["n_matched_treat"] >= rules["min_matched_treat"])
+    gate = (
+        sites["balanced"]
+        & sites["representative"]
+        & sites["scores_in_range"]
+        & (sites["n_matched_treat"] >= rules["min_matched_treat"])
+    )
     condition = relative_result(
         sites["condition_lo"], sites["condition_hi"], rules["condition_delta"]
     )
