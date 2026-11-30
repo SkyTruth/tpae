@@ -25,7 +25,7 @@ Thresholds reflect what a good PA should reasonably achieve, not percentiles of 
 | Condition     | ≥ 0.9                   | At least 90% intact habitat               | 48%                 |
 | Loss per year | ≤ 0.1% of site per year | Loses less than 1% of its area per decade | 69%                 |
 
-**The 0.1% per year loss threshold is fixed.** It also sets δ for relative loss. With it, absolute levels are 41% High, 35% Moderate and 24% Low. The threshold changes tiers modestly: in chunk 0, 6.4% of sites change tier between 0.05% and 0.1% per year, and 9.4% between 0.1% and 0.25% (`tier_sensitivity.ipynb`).
+**The 0.1% per year loss threshold is fixed.** It also sets δ for relative loss. With it, absolute levels are 41% High, 35% Moderate and 24% Low. The threshold changes tiers modestly: in chunk 0, 6.4% of sites change tier between 0.05% and 0.1% per year, and 8.9% between 0.1% and 0.25% (`tier_sensitivity.ipynb`).
 
 
 
@@ -68,17 +68,17 @@ A plain "not significant" would lump No better and Uncertain together. The secon
 - **Relative loss δ is scaled by the site's mean pair weight** (`mean_pair_habitat_weight`), so it is measured against the habitat present rather than total area. For example, a site whose compared land is 30% habitat must rule out 0.03% of area per year.
   - Without the scaling, a site whose compared land is mostly non-habitat would rule out a fixed δ almost automatically. Its inconclusive results would read as "No better" instead of "Uncertain".
   - Habitat amount barely affects who gets Good, because with less habitat the estimate and its SE shrink together.
-- **There is no threshold on mean pair weight.** A 0.5 threshold was considered and dropped as arbitrary. It would have marked about 15% of well-matched sites N/A, mostly sites with plenty of loss evidence (`loss_pairs.ipynb`). Sites with no habitat have no loss pairs, so they are already N/A.
+- **There is no threshold on mean pair weight.** A 0.5 threshold was considered and dropped as arbitrary. It would have marked about 14% of well-matched sites N/A, mostly sites with plenty of loss evidence (`loss_pairs.ipynb`). Sites with no habitat have no loss pairs, so they are already N/A.
 - **δ never affects who gets Good.** Good uses only the CI's lower end against 0. δ only decides between No better (solid, Poor) and Uncertain.
 - **δ is frozen** with this plan, before the full-run tiers are computed, and is not revisited after seeing the full-run map unless an error is found. Its sensitivity is reported instead (chunk 0, `tier_sensitivity.ipynb`):
 
 
 | Change                          | Sites whose tier or hatching changes |
 | ------------------------------- | ------------------------------------ |
-| Condition δ 0.05 instead of 0.1 | 3.4%                                 |
-| Condition δ 0.2 instead of 0.1  | 2.7%                                 |
+| Condition δ 0.05 instead of 0.1 | 3.0%                                 |
+| Condition δ 0.2 instead of 0.1  | 1.6%                                 |
 | Loss δ halved                   | 0.1%                                 |
-| Loss δ doubled                  | 0.7%                                 |
+| Loss δ doubled                  | 0.4%                                 |
 
 
 The share of Better results is identical in every case.
@@ -123,7 +123,7 @@ The site's reason is "too little habitat loss to compare". Its relative level co
 - `ci_coverage.ipynb`: relative loss CIs reach ≥ 88% coverage from 5 effective loss pairs (89% at 5–10, with wrongly "better" at 3.8%). They fall to 79% with 1–2 and to 0% with none.
 - Among subsamples with the same raw number of loss pairs, coverage still rises with the effective number, so the effective count is the better measure.
 
-**How many.** Among the 8,432 sites passing balance and ≥ 15 cells (`loss_pairs.ipynb`, before the gate's later parts were added), 26.4% are N/A: 10.9% with no loss pairs and 15.5% with fewer than 5 effective.
+**How many.** Among the 6,681 sites passing the match gate (`loss_pairs.ipynb`), 26.5% are N/A: 11.6% with no loss pairs and 14.9% with fewer than 5 effective.
 
 ## Combining scores
 
@@ -197,7 +197,6 @@ One row per site, saved to `gs://tpara/global_results/cleaned_results.csv`:
 
 ## Open items
 
-1. **Apply the full match gate in the code.** `tiers.site_tiers`, `tier_sensitivity.ipynb` and `loss_pairs.ipynb` still gate on balance and ≥ 15 cells only. The chunk 0 tier, loss threshold and δ sensitivity numbers above predate the representativeness check and the impossible-score guard.
-2. **Fix the regression adjustment and re-run.** Four sites have impossible adjusted scores (outside −1 to 1), and site 126263 has slopes of about 17,700 from nearly collinear covariates. Until then, the impossible-score guard keeps their relative results out of the tiers.
-3. **Run the uncertainty step on all 21 chunks** and write `cleaned_results.csv`. Once it has run, check the share of sites with a significant positive relative loss by mean pair weight, to confirm that habitat amount doesn't affect who gets Good.
+1. **Fix the regression adjustment and re-run.** Four sites have impossible adjusted scores (outside −1 to 1), and site 126263 has slopes of about 17,700 from nearly collinear covariates. Until then, the impossible-score guard keeps their relative results out of the tiers.
+2. **Run the uncertainty step on all 21 chunks** and write `cleaned_results.csv`. Once it has run, check the share of sites with a significant positive relative loss by mean pair weight, to confirm that habitat amount doesn't affect who gets Good.
 
