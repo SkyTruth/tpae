@@ -1,5 +1,5 @@
 """
-Effectiveness tiers of sites, following effectiveness_tiers_plan.md.
+Effectiveness tiers of sites, following data_analysis_plan.md.
 
 Absolute condition and loss are Good or Poor by fixed cutoffs. Each relative score is
 Better (CI above 0, Good), No better (CI below δ, Poor) or Uncertain; relative loss is
