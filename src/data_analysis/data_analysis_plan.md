@@ -15,15 +15,15 @@ All scores are oriented so that higher is better (loss is inverted). Absolute sc
 
 Absolute scores are computed over every pixel of the site, so they have no sampling error.
 
-**Absolute loss is reported per year:** percent of site land area lost per year, `loss_pct_site / (end_year − start_year)`. Sites designated after 2018 have 1–3 year windows instead of 4, and the per-year rate puts them on the same footing.
+**Absolute loss is reported per year and inverted, so higher is better:** 1 − the share of site land area lost per year, `1 − loss_pct_site / 100 / (end_year − start_year)`. It ranges from 0 to 1, with 1 meaning no loss. Sites designated after 2018 have 1–3 year windows instead of 4, and the per-year rate puts them on the same footing.
 
 Thresholds reflect what a good PA should reasonably achieve, not percentiles of the results:
 
 
-| Score         | Good (1) if             | In plain words                            | Share of sites Good |
-| ------------- | ----------------------- | ----------------------------------------- | ------------------- |
-| Condition     | ≥ 0.9                   | At least 90% intact habitat               | 48%                 |
-| Loss per year | ≤ 0.1% of site per year | Loses less than 1% of its area per decade | 69%                 |
+| Score         | Good (1) if                              | In plain words                            | Share of sites Good |
+| ------------- | ---------------------------------------- | ----------------------------------------- | ------------------- |
+| Condition     | ≥ 0.9                                    | At least 90% intact habitat               | 48%                 |
+| Loss per year | ≥ 0.999 (≤ 0.1% of site lost per year)   | Loses less than 1% of its area per decade | 69%                 |
 
 **The 0.1% per year loss threshold is fixed.** It also sets δ for relative loss. With it, absolute levels are 41% High, 35% Moderate and 24% Low. The threshold changes tiers modestly: in chunk 0, 6.4% of sites change tier between 0.05% and 0.1% per year, and 8.9% between 0.1% and 0.25% (`tier_sensitivity.ipynb`).
 
@@ -62,7 +62,7 @@ A plain "not significant" would lump No better and Uncertain together. The secon
 | Score     | Absolute threshold      | Tolerance a good PA is allowed | δ                                    |
 | --------- | ----------------------- | ------------------------------ | ------------------------------------ |
 | Condition | ≥ 0.9                   | up to 0.1 below perfect        | **0.1**                              |
-| Loss      | ≤ 0.1% of site per year | up to 0.1% per year            | **0.1% per year × mean pair weight** |
+| Loss      | ≥ 0.999 (≤ 0.1% of site lost per year) | up to 0.1% per year | **0.1% per year × mean pair weight** |
 
 
 - **Relative loss δ is scaled by the site's mean pair weight** (`mean_pair_habitat_weight`), so it is measured against the habitat present rather than total area. For example, a site whose compared land is 30% habitat must rule out 0.03% of area per year.
@@ -184,14 +184,89 @@ The code is in `relative_uncertainty.py` (confidence level `CI_LEVEL` = 0.90). T
 
 ## Per-site outputs
 
-One row per site, saved to `gs://tpara/global_results/cleaned_results.csv`:
+One row per evaluated site, saved to `gs://tpara/global_results/cleaned_results.csv`: 12,759 sites, 48 columns. Dropped sites (`dropped_sites.csv`) are left out. A blank cell means no value.
 
-- Absolute condition, absolute loss per year, their Good/Poor flags and the absolute level.
-- For each relative score: estimate, SE, 90% CI, result (Better / No better / Uncertain, or N/A for relative loss) and Good/Poor flag.
-- Match gate: max |SMD| after matching, max |SMD| between matched and all PA cells, match coverage, matched treatment cells, adjusted scores in range, pass/fail.
-- Relative loss inputs: loss pairs, effective loss pairs, mean pair weight.
-- Relative level, overall tier (0–4), hatched flag.
-- Cross-border share, as a separate flag.
+**Relative loss columns are multiplied by 100.** `rel_loss_score`, `rel_loss_se`, `rel_loss_lo`, `rel_loss_hi` and `rel_loss_delta` are in percentage points of site land area per year. For example, `rel_loss_score` = 0.05 means the PA lost 0.05% of its area per year less than its controls. `rel_loss_df` is not multiplied. The pipeline (`loss_adj`) and the analysis code keep relative loss as a share, where 0.001 is 0.1%. `abs_loss_score` is not multiplied: it stays on 0–1 like the other absolute scores.
+
+Every score column is higher-is-better, including both loss scores.
+
+**Site**
+
+| Column               | Meaning                                    |
+| -------------------- | ------------------------------------------ |
+| `site_id`            | WDPA site ID                               |
+| `chunk`              | Run chunk, which locates the site's match files |
+| `name`               | Site name                                  |
+| `iso3`               | Country                                    |
+| `iucn_cat`           | IUCN category                              |
+| `start_year`         | Start of the analysis window               |
+| `end_year`           | End of the analysis window                 |
+| `site_land_area_km2` | Land area (km²)                            |
+
+**Absolute**
+
+| Column             | Meaning                                              |
+| ------------------ | ---------------------------------------------------- |
+| `abs_extent_score` | Habitat extent, 0–1                                  |
+| `abs_intact_score` | Habitat intactness, 0–1                              |
+| `abs_cond_score`   | Condition, 0–1                                       |
+| `abs_loss_score`   | 1 − share of site land area lost per year, 0–1       |
+| `abs_cond_tier`    | 1 if `abs_cond_score` ≥ 0.9, else 0                  |
+| `abs_loss_tier`    | 1 if `abs_loss_score` ≥ 0.999 (≤ 0.1% lost per year), else 0 |
+| `abs_eff`          | Absolute level: 2 High, 1 Moderate, 0 Low            |
+
+**Matching**
+
+| Column                     | Meaning                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------- |
+| `n_matched_treat`          | Matched PA cells                                                              |
+| `match_coverage_pct`       | % of sampled PA cells matched. Reported only, not part of the gate            |
+| `max_abs_smd_after`        | Largest covariate \|SMD\| after matching                                      |
+| `matched_vs_all_treat_smd` | Largest covariate \|SMD\| between matched and all sampled PA cells (unrounded) |
+| `balanced`                 | Every covariate SMD ≤ 0.2                                                     |
+| `enough_matched`           | `n_matched_treat` ≥ 15                                                        |
+| `representative`           | `matched_vs_all_treat_smd` ≤ 0.2                                              |
+| `scores_in_range`          | Every adjusted relative score within −1 to 1                                  |
+| `matched_well`             | All four checks above pass (the match gate)                                   |
+| `cross_border_pct`         | % of matched pairs whose control is in another country. A flag, not part of the gate |
+
+**Relative condition**
+
+| Column                       | Meaning                                       |
+| ---------------------------- | --------------------------------------------- |
+| `rel_cond_score`             | Estimate (`condition_adj`)                    |
+| `rel_cond_se`                | Standard error                                |
+| `rel_cond_df`                | Satterthwaite degrees of freedom              |
+| `rel_cond_lo`, `rel_cond_hi` | 90% CI                                        |
+| `rel_cond_result`            | Better / No better / Uncertain / not assessed |
+| `rel_cond_tier`              | 1 Better, 0 No better, blank otherwise        |
+
+**Relative loss** (multiplied by 100, see above)
+
+| Column                       | Meaning                                                   |
+| ---------------------------- | --------------------------------------------------------- |
+| `rel_loss_score`             | Estimate per year, ×100                                   |
+| `rel_loss_se`                | Standard error, ×100                                      |
+| `rel_loss_df`                | Satterthwaite degrees of freedom (not ×100)               |
+| `rel_loss_lo`, `rel_loss_hi` | 90% CI, ×100                                              |
+| `rel_loss_delta`             | The site's δ: 0.1 × `mean_pair_habitat_weight`            |
+| `rel_loss_result`            | Better / No better / Uncertain / N/A / not assessed       |
+| `rel_loss_tier`              | 1 Better, 0 No better, blank otherwise                    |
+| `loss_pairs`                 | Matched pairs in which either cell lost habitat           |
+| `effective_loss_pairs`       | Effective number of loss pairs; relative loss is N/A below 5 |
+| `mean_pair_habitat_weight`   | Mean pair habitat weight, which scales δ                  |
+
+**Overall**
+
+| Column             | Meaning                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------- |
+| `rel_eff`          | Relative level: 2 High, 1 Moderate, 0 Low. Blank when `abs_only`                             |
+| `overall_eff`      | Overall tier, 4–0                                                                            |
+| `overall_eff_name` | Fully Effective, Highly Effective, Lightly Effective, Minimally Effective or Ineffective     |
+| `abs_only`         | True if relative results are not used, so the tier comes from `abs_eff` alone (hatched on the map) |
+| `abs_only_reason`  | Each failed match check (e.g. "not representative; too few matched cells"), or "no usable relative score" |
+
+Sites that fail the match gate keep their relative estimates and CIs, with result "not assessed" and a blank tier. The exception is the four impossible-score sites, whose relative estimates, SEs, df and CIs are blank.
 
 
 
