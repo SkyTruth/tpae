@@ -6,9 +6,10 @@ each), and, optionally, writes one site-level diagnostics CSV (and report card),
 each site's match table and matched cells.
 
 Reads each site's cell covariates from GCS, so run extract_cell_covariates.py first.
-Sites dropped by get_treatment_cells.py are skipped, and sites with fewer than
-MIN_TREATMENT_CELLS treatment cells kept after covariate extraction, or matched, are
-dropped (recorded in DROPPED_SITES); dropped sites' saved match outputs are deleted.
+Sites dropped at earlier steps are skipped. Sites with fewer than MIN_TREATMENT_CELLS
+treatment cells kept after covariate extraction, or matched, or that fail with an error,
+are dropped (recorded in DROPPED_SITES); dropped sites' saved match outputs are deleted.
+Use --sites to re-match only some sites, keeping the others' saved results.
 """
 
 # Save the diagnostics CSV and report card to GCS; otherwise only print the summary
@@ -20,6 +21,7 @@ n_workers = None
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import redirect_stdout
+import argparse
 from io import StringIO
 from pathlib import Path
 import sys
@@ -48,12 +50,18 @@ from utils.variables import (
 
 from covariates.extract_cell_covariates import cell_covariates_path
 from sites.site_selector import load_site_ids
-from sites.dropped_sites import load_dropped, record_dropped
+from sites.dropped_sites import (
+    failed_reason,
+    load_dropped,
+    load_dropped_before,
+    record_dropped,
+)
 from cells.load_all_cells import build_all_site_cells
 from matching.match_cells import (
     match_output_paths,
     match_treatment_control_mdm,
     save_matching_outputs,
+    scored_pairs_path,
 )
 from matching.diagnostics import (
     DIAGNOSTIC_COLUMNS,
@@ -108,27 +116,52 @@ def match_site(site_id, site_cells):
         except Exception as exc:
             print(f"FAILED: {exc}")
             row = {"site_id": site_id, "error": str(exc)}
+            dropped = failed_reason(exc)
     return row, dropped, log.getvalue()
 
 
-def main():
+def main(listed=None):
+    """Match every site, or only the listed sites (keeping the others' saved results)."""
     site_ids = load_site_ids()
     # Sites dropped before matching, and those dropped here
-    dropped_before = load_dropped(steps=["treatment_cells"])
+    dropped_before = load_dropped_before("matching")
+    dropped_before = {s: dropped_before[s] for s in site_ids if s in dropped_before}
     dropped = {}
+    rows = {site_id: {"site_id": site_id} for site_id in dropped_before}
+    to_match = [site_id for site_id in site_ids if site_id not in dropped_before]
+    # Other sites' saved diagnostics and matching drops
+    others_dropped = {}
+    if listed is not None:
+        saved = pd.read_csv(MATCH_DIAGNOSTICS).to_dict("records")
+        rows.update(
+            {
+                int(row["site_id"]): row
+                for row in saved
+                if int(row["site_id"]) not in listed
+                and int(row["site_id"]) not in dropped_before
+            }
+        )
+        others_dropped = {
+            s: reason
+            for s, reason in load_dropped(["matching"]).items()
+            if s not in listed
+        }
+        to_match = [site_id for site_id in to_match if site_id in listed]
     # Cell geometries for the saved matched cells (cell_IDs are rebuilt from these files)
     cells_by_site = {}
     if save_match_outputs:
         cells = build_all_site_cells(
-            site_ids, gpd.read_parquet(TREATMENT_CELLS), gpd.read_parquet(CONTROL_CELLS)
+            site_ids if listed is None else to_match,
+            gpd.read_parquet(TREATMENT_CELLS),
+            gpd.read_parquet(CONTROL_CELLS),
         )
         cells_by_site = dict(tuple(cells.groupby("site_id")))
 
     # Apply MDM to each site and record diagnostic results
-    rows = {site_id: {"site_id": site_id} for site_id in dropped_before}
-    for site_id, reason in dropped_before.items():
-        print(f"Skipping site {site_id}: dropped at treatment cells ({reason})")
-    to_match = [site_id for site_id in site_ids if site_id not in dropped_before]
+    print(
+        f"Skipping {len(dropped_before)} site(s) dropped at earlier steps; "
+        f"matching {len(to_match)}"
+    )
     with ProcessPoolExecutor(max_workers=n_workers) as executor:
         futures = {
             executor.submit(
@@ -138,7 +171,12 @@ def main():
         }
         for i, future in enumerate(as_completed(futures), start=1):
             site_id = futures[future]
-            rows[site_id], reason, log = future.result()
+            try:
+                rows[site_id], reason, log = future.result()
+            except Exception as exc:
+                # The site's process failed, e.g. ran out of memory
+                rows[site_id] = {"site_id": site_id, "error": str(exc)}
+                reason, log = failed_reason(exc), f"FAILED: {exc}\n"
             if reason:
                 dropped[site_id] = reason
             print(f"\n{'=' * 70}\nSite {site_id} ({i}/{len(to_match)})\n{'=' * 70}")
@@ -149,12 +187,14 @@ def main():
                 done = [rows[s] for s in site_ids if s in rows]
                 save_experiment_diagnostics(done, MATCH_DIAGNOSTICS)
 
-    record_dropped("matching", dropped)
-    all_dropped = {**dropped_before, **dropped}
+    record_dropped("matching", dropped, sites=listed)
+    all_dropped = {**dropped_before, **others_dropped, **dropped}
     # Delete dropped sites' match outputs from earlier runs, so they are not used
     fs = gcsfs.GCSFileSystem()
     for site_id in all_dropped:
-        for path in match_output_paths(site_id):
+        if listed is not None and site_id not in listed:
+            continue
+        for path in (*match_output_paths(site_id), scored_pairs_path(site_id)):
             if fs.exists(path):
                 fs.rm(path)
 
@@ -164,15 +204,15 @@ def main():
         card = save_report_card(results_df, MATCH_REPORT_CARD, all_dropped)
     else:
         card = build_report_card(results_df, all_dropped)
-    tiers = card["assessable"].value_counts()
     # Summary statistics over the sites kept for analysis
     results_df = results_df[~results_df["site_id"].isin(all_dropped)]
+    tiers = card.loc[~card["site_id"].isin(all_dropped), "assessable"].value_counts()
 
-    print("\nExperiment summary")
-    print(f"  Sites: {len(results_df)} kept, {len(all_dropped)} dropped")
-    for site_id, reason in all_dropped.items():
-        print(f"    dropped {site_id}: {reason}")
-    print("  " + ", ".join(f"{t}: {tiers.get(t, 0)}" for t in ("Yes", "Caution", "No")))
+    print(f"\nExperiment summary ({len(results_df)} kept sites)")
+    print(
+        "  Report card: "
+        + ", ".join(f"{t}: {tiers.get(t, 0)}" for t in ("Yes", "Caution", "No"))
+    )
     print(f"  Mean match coverage: {results_df['match_coverage'].mean():.1%}")
     print(f"  Mean |SMD| after: {results_df['avg_abs_smd_after'].mean():.3f}")
     print(
@@ -187,4 +227,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--sites",
+        nargs="+",
+        type=int,
+        metavar="SITE_ID",
+        help="re-match only these sites, keeping the other sites' saved results",
+    )
+    main(listed=parser.parse_args().sites)

@@ -3,15 +3,16 @@ Relative Effectiveness
 -------------------------------------------
 Scores each site's matched treatment and control cells and compares them, for every
 site in the active SITE_GROUP, n_workers sites at a time, and writes one row of
-site-level relative scores per site to a CSV in GCS (relative_results/). Same analysis
-as notebooks/run_relative_effectiveness.ipynb.
+site-level relative scores per site to a CSV in GCS (relative_results/), and each
+site's scored matched pairs next to its match outputs (scored_pairs_path). Same
+analysis as notebooks/run_relative_effectiveness.ipynb.
 
 Reads each site's match outputs from GCS, so run MDM_match_cells.py with
 save_match_outputs = True first. Transient Earth Engine errors are retried. Sites that
-still fail keep the columns computed before the failure, with the reason in error. Use
---retry-failed to re-run only the sites that failed (or are missing) in the saved CSV.
-Sites dropped for too few treatment cells (DROPPED_SITES, written by
-get_treatment_cells.py and MDM_match_cells.py) are not analyzed; their error says why.
+still fail keep the columns computed before the failure, with the reason in error, and
+are dropped (recorded in DROPPED_SITES). Use --retry-failed to re-run only the sites that
+failed (or are missing) in the saved CSV, or --sites to re-run only some sites. Sites
+dropped at earlier steps are not analyzed; their error says why.
 """
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -29,23 +30,22 @@ import pandas as pd
 
 from utils.variables import (
     PROJECT,
-    EE_DEADLINE_MS,
     ANALYSIS_END_YR,
     RELATIVE_RESULTS,
-    DROPPED_SITES,
     KERNEL_RADIUS_M,
 )
 
-from sites.dropped_sites import load_dropped
-from sites.site_selector import bounds_rectangle, load_start_yrs
+from sites.dropped_sites import failed_reason, load_dropped_before, record_dropped
+from sites.site_selector import bounds_region, load_start_yrs
 from utils.retries import (
     has_error,
     load_succeeded_rows,
     report_failures,
+    set_request_limits,
     with_retries,
 )
 from absolute_effectiveness.data_processor import DataProcessor
-from matching.match_cells import match_output_paths
+from matching.match_cells import match_output_paths, scored_pairs_path
 from relative_effectiveness.metrics_per_cell import (
     RelativeHabitatConditionAnalyzer,
     RelativeHabitatLossAnalyzer,
@@ -60,7 +60,7 @@ from relative_effectiveness.relative_scores import (
 
 # Before the Earth Engine objects below are built
 ee.Initialize(project=PROJECT)
-ee.data.setDeadline(EE_DEADLINE_MS)
+set_request_limits()
 
 SCORE_NAMES = ["extent", "intactness", "condition", "loss"]
 COLUMNS = (
@@ -106,7 +106,7 @@ def fill_site_row(row, site_id, START_YR):
         ) from None
     matched_cells = geemap.geopandas_to_ee(matched_cells_gdf)
     # Input images are read within the cells and the intactness kernel's reach
-    inputs_region = bounds_rectangle(matched_cells_gdf.total_bounds, KERNEL_RADIUS_M)
+    inputs_region = bounds_region(matched_cells_gdf.geometry.values, KERNEL_RADIUS_M)
 
     # Process input datasets
     GLC_processed = processor.process_glc(inputs_region, START_YR)
@@ -161,6 +161,8 @@ def fill_site_row(row, site_id, START_YR):
     # Covariates for each matched cell come from the saved matched cells
     match_df = regression_adjust_score_diffs(match_df, matched_cells_gdf)
     row["regression_adjusted"] = match_df.attrs["regression_adjusted"]
+    # Save each pair's scores and differences
+    match_df.to_parquet(scored_pairs_path(site_id), index=False)
 
     _, site_scores = aggregate_site_relative_scores(match_df)
     for name in SCORE_NAMES:
@@ -169,13 +171,18 @@ def fill_site_row(row, site_id, START_YR):
     row["mean_pair_habitat_weight"] = site_scores["mean_pair_habitat_weight"]
 
 
-def main(n_workers=N_WORKERS, retry_failed=False):
-    """Analyze every site, or with retry_failed only those without saved results."""
+def main(n_workers=N_WORKERS, retry_failed=False, sites=None):
+    """Analyze every site, with retry_failed only those without saved results, or with
+    sites only those sites (keeping the others' saved rows)."""
     start_yrs = load_start_yrs()
     site_ids = list(start_yrs)
     rows = load_succeeded_rows(RELATIVE_RESULTS, site_ids) if retry_failed else {}
-    # Sites dropped for too few treatment cells are not analyzed
-    dropped = load_dropped()
+    if sites is not None:
+        saved = pd.read_csv(RELATIVE_RESULTS).to_dict("records")
+        rows = {int(row["site_id"]): row for row in saved}
+        rows = {s: row for s, row in rows.items() if s in start_yrs and s not in sites}
+    # Sites dropped at earlier steps are not analyzed
+    dropped = load_dropped_before("relative_effectiveness")
     for site_id, start_yr in start_yrs.items():
         if site_id in dropped:
             rows[site_id] = {
@@ -184,12 +191,17 @@ def main(n_workers=N_WORKERS, retry_failed=False):
                 "end_year": ANALYSIS_END_YR,
                 "error": f"dropped: {dropped[site_id]}",
             }
+    n_dropped = sum(site_id in dropped for site_id in site_ids)
     with ThreadPoolExecutor(max_workers=n_workers) as executor:
         futures = {
             executor.submit(analyze_site, site_id, start_yr): site_id
             for site_id, start_yr in start_yrs.items()
             if site_id not in rows
         }
+        print(
+            f"Skipping {n_dropped} site(s) dropped at earlier steps; "
+            f"analyzing {len(futures)}"
+        )
         for i, future in enumerate(as_completed(futures), start=1):
             site_id = futures[future]
             rows[site_id] = future.result()
@@ -205,22 +217,35 @@ def main(n_workers=N_WORKERS, retry_failed=False):
 
     done = [rows[s] for s in site_ids if s in rows]
     pd.DataFrame(done).reindex(columns=COLUMNS).to_csv(RELATIVE_RESULTS, index=False)
-    print(f"\nSaved {len(rows)} sites to {RELATIVE_RESULTS}")
-    n_dropped = sum(site_id in dropped for site_id in site_ids)
-    print(f"{n_dropped} site(s) dropped for too few treatment cells ({DROPPED_SITES})")
+    print(
+        f"\nSaved {len(rows)} rows ({len(rows) - n_dropped} analyzed sites, "
+        f"{n_dropped} dropped at earlier steps) to {RELATIVE_RESULTS}"
+    )
     errors = {
         s: rows[s]["error"]
         for s in site_ids
         if s in rows and has_error(rows[s]) and s not in dropped
     }
     report_failures(errors, len(rows) - n_dropped)
+    record_dropped(
+        "relative_effectiveness", {s: failed_reason(e) for s, e in errors.items()}
+    )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument(
         "--retry-failed",
         action="store_true",
         help="re-run only the sites that failed (or are missing) in the saved CSV",
     )
-    main(retry_failed=parser.parse_args().retry_failed)
+    which.add_argument(
+        "--sites",
+        nargs="+",
+        type=int,
+        metavar="SITE_ID",
+        help="re-run only these sites, keeping the other sites' saved rows",
+    )
+    args = parser.parse_args()
+    main(retry_failed=args.retry_failed, sites=args.sites)

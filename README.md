@@ -10,9 +10,11 @@ This repository contains preliminary code related to the development of a Terres
   - `run_relative_effectiveness.ipynb`: Per-cell scores and site-level relative effectiveness for one site.
   - `archive/`: Retired PSM notebooks.
 - **src/sites/**: Select and clean analysis sites.
-  - `clean_sites.py`: Select the active site group from WDPA (Terrestrial and Coastal PAs that are not Proposed and whose `GIS_AREA` is large enough for `MIN_TREATMENT_CELLS` cells), clean geometries, and save to GCS.
+  - `chunker.py`: Select every eligible site from WDPA (Terrestrial and Coastal PAs that are not Proposed, with a designation year up to `ANALYSIS_END_YR - 1`, and whose `GIS_AREA` is at least `MIN_GIS_AREA_KM2`), sort them by country, split them into chunks of up to `CHUNK_SIZE` sites, and save each site's chunk to GCS.
+  - `clean_sites.py`: Select the active site group (a chunk, or a group in `SITE_GROUPS`) from the eligible sites, clean geometries, and save to GCS.
+  - `unchunker.py`: Check every chunk's outputs and merge them into global tables of the kept sites, with a list of every dropped site and why.
   - `site_selector.py`: Load the cleaned sites, reduce Earth Engine images over a site, split large sites into pieces for intactness, and build rectangles for selecting input images.
-  - `dropped_sites.py`: Record and read sites dropped for too few treatment cells.
+  - `dropped_sites.py`: Record and read the sites each step drops, with the step and why (a rule such as too few treatment cells, or an error).
 - **src/cells/**: Build treatment and control cells.
   - `get_treatment_cells.py`: Sample 1 km land cells fully inside each site, on the covariate stack's grid, and drop sites with fewer than `MIN_TREATMENT_CELLS`.
   - `get_control_cells.py`: Sample 1 km land cells 10–200 km from each site, away from other PAs and OECMs.
@@ -42,20 +44,22 @@ This repository contains preliminary code related to the development of a Terres
 - **src/archive/**: Retired scripts.
 - **src/disturbance/**: DIST-ALERT helpers (separate from the main pipeline).
 
-Site lists, cell files, covariates, and match outputs are stored in GCS under prefixes tagged with `SITE_GROUP` (set in `src/utils/variables.py`). Change that one value to switch groups without overwriting another group's files.
+Site lists, cell files, covariates, and match outputs are stored in GCS under prefixes tagged with `SITE_GROUP` (set in `src/utils/variables.py`): `chunk_<n>` for chunk n of the eligible sites, or a group in `SITE_GROUPS`. Change that one value to switch groups without overwriting another group's files.
 
 ## Script Order
 
 0. `src/covariates/export_covariate_stack.py`: Write the global covariate stack to the `covariates_1km` Earth Engine asset (once for all site groups; re-run only after changing a covariate).
-1. `src/sites/clean_sites.py`: Write `site_geoms/site_geoms_{SITE_GROUP}.parquet`, with a summary of the run in `site_geoms/site_geoms_{SITE_GROUP}.json`.
-2. `src/cells/get_treatment_cells.py`: Write `cells/treatment_cells_{SITE_GROUP}.parquet`. Sites with too few land cells are recorded in `site_geoms/dropped_sites_{SITE_GROUP}.csv`.
-3. `src/cells/get_control_cells.py`: Write `cells/control_cells_{SITE_GROUP}.parquet`.
-4. `src/covariates/extract_cell_covariates.py`: Write one covariate file per site under `cell_covariates/{SITE_GROUP}/`. Sites that are already up to date are skipped; use `--overwrite` to redo every site.
-5. `src/matching/MDM_match_cells.py`: Match every site and, with `save_match_outputs = True`, write match tables and matched cells under `matches/{SITE_GROUP}/`. Sites with too few matched treatment cells are added to the dropped sites file. Use `notebooks/MDM_match_cells.ipynb` to inspect one site.
-6. `src/relative_effectiveness/relative_effectiveness.py`: Score matched cells and compute relative effectiveness, written to `relative_results/relative_results_{SITE_GROUP}.csv`.
-7. `src/absolute_effectiveness/absolute_effectiveness.py`: Calculate absolute effectiveness for every site in the active group, written to `absolute_results/absolute_results_{SITE_GROUP}.csv`.
+1. `src/sites/chunker.py`: Write `chunks/site_chunks.parquet` (each eligible site's chunk) and `chunks/chunks.json` (`last_chunk_index`; chunks are numbered from 0). Run once, before any group is cleaned: every group is chosen from this table, and re-running after a WDPA update moves chunk boundaries.
+2. `src/sites/clean_sites.py`: Write `site_geoms/site_geoms_{SITE_GROUP}.parquet`, with a summary of the run in `site_geoms/site_geoms_{SITE_GROUP}.json`. Sites no longer in WDPA, or with no polygon parts, are dropped.
+3. `src/cells/get_treatment_cells.py`: Write `cells/treatment_cells_{SITE_GROUP}.parquet`. Sites with too few land cells are dropped.
+4. `src/cells/get_control_cells.py`: Write `cells/control_cells_{SITE_GROUP}.parquet`. Sites with no control cells are dropped.
+5. `src/covariates/extract_cell_covariates.py`: Write one covariate file per site under `cell_covariates/{SITE_GROUP}/`. Sites that are already up to date are skipped; use `--overwrite` to redo every site.
+6. `src/matching/MDM_match_cells.py`: Match every site and, with `save_match_outputs = True`, write match tables and matched cells under `matches/{SITE_GROUP}/`. Sites with too few matched treatment cells are dropped. Use `notebooks/MDM_match_cells.ipynb` to inspect one site.
+7. `src/relative_effectiveness/relative_effectiveness.py`: Score matched cells and compute relative effectiveness, written to `relative_results/relative_results_{SITE_GROUP}.csv`. Each site's scored matched pairs (treatment and control scores, and their raw and regression-adjusted differences) are written to `matches/{SITE_GROUP}/scored_pairs_mdm_{site_id}.parquet`, for calculating uncertainty or re-aggregating later.
+8. `src/absolute_effectiveness/absolute_effectiveness.py`: Calculate absolute effectiveness for every site in the active group, written to `absolute_results/absolute_results_{SITE_GROUP}.csv`.
+9. `src/sites/unchunker.py`: Once steps 2–8 have run for every chunk, merge each chunk's relative and absolute results, report card, and match diagnostics into `global_results/`, with one row per kept site (cleaned, not dropped, and analyzed without errors). Also writes `dropped_sites.csv` (every dropped site, with the step and reason), `site_geoms.parquet` (every cleaned site), and `summary.json`. It first checks that every chunk is complete (every step has run, and none was interrupted), holds only its own sites, ran its steps in order, and was cleaned from the chunk table's WDPA release, and writes nothing if a check fails. Use `--allow-partial` to merge incomplete chunks while the run is in progress.
 
-Dropped sites are skipped by every later step. Steps 6 and 7 take `--retry-failed` to re-run only the sites that failed or are missing in the saved results. To time a step and log its Earth Engine compute, run it through `src/utils/timing.py` (e.g. `poetry run python src/utils/timing.py src/cells/get_control_cells.py`).
+Steps 2–8 record the sites they drop in `site_geoms/dropped_sites_{SITE_GROUP}.csv`, with the step and reason. That includes sites that fail with an error after retries (reason `failed: <error>`), so one failed site never stops the others from being run and saved. Dropped sites are skipped by every later step, except that steps 7 and 8 are independent: neither skips or clears the other's dropped sites, so a site can be dropped at both, and they can run in either order (but not at once, since they share the file). Re-running a step replaces its records and clears those of later steps, which then need to re-run. To retry failed sites, re-run their step: step 5 picks up only the sites without up-to-date files, and steps 7 and 8 take `--retry-failed` to re-run only the sites that failed or are missing in the saved results. To re-run only some sites, pass `--sites <site_id> ...` to steps 4–8 in order: the other sites' saved outputs and dropped records are kept. To time a step and log its Earth Engine compute, run it through `src/utils/timing.py` (e.g. `poetry run python src/utils/timing.py src/cells/get_control_cells.py`).
 
 ## Working in this Repository
 
