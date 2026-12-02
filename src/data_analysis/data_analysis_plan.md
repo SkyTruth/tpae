@@ -25,7 +25,7 @@ Thresholds reflect what a good PA should reasonably achieve, not percentiles of 
 | Condition     | ≥ 0.9                                    | At least 90% intact habitat               | 48%                 |
 | Loss per year | ≥ 0.999 (≤ 0.1% of site lost per year)   | Loses less than 1% of its area per decade | 69%                 |
 
-**The 0.1% per year loss threshold is fixed.** It also sets δ for relative loss. With it, absolute levels are 41% High, 35% Moderate and 24% Low. The threshold changes tiers modestly: in chunk 0, 6.4% of sites change tier between 0.05% and 0.1% per year, and 8.9% between 0.1% and 0.25% (`tier_sensitivity.ipynb`).
+**The 0.1% per year loss threshold is fixed.** It also sets δ for relative loss. With it, absolute levels are 41% High, 35% Moderate and 24% Low. The threshold changes tiers noticeably: across the full run, 12.8% of sites change tier or hatching between 0.05% and 0.1% per year, and 15.0% between 0.1% and 0.25% (`full_run_sensitivity.ipynb`; chunk 0 gave 6.4% and 8.9%, `tier_sensitivity.ipynb`). Most of the movement is absolute-only sites moving up a tier as the threshold loosens.
 
 
 
@@ -67,18 +67,18 @@ A plain "not significant" would lump No better and Uncertain together. The secon
 
 - **Relative loss δ is scaled by the site's mean pair weight** (`mean_pair_habitat_weight`), so it is measured against the habitat present rather than total area. For example, a site whose compared land is 30% habitat must rule out 0.03% of area per year.
   - Without the scaling, a site whose compared land is mostly non-habitat would rule out a fixed δ almost automatically. Its inconclusive results would read as "No better" instead of "Uncertain".
-  - Habitat amount barely affects who gets Good, because with less habitat the estimate and its SE shrink together.
+  - Habitat amount does affect who gets Good, though not through δ (`relative_loss_by_weight.ipynb`). Among sites with a relative loss CI, Better rises from 7.5% at mean pair weight ≤ 0.25 to 29.8% above 0.9, and Uncertain falls from 72.5% to 39.2%. The pattern holds among sites with similar numbers of effective loss pairs: the estimate grows with weight while its SE barely changes. Whether it is real or comes from the method is not yet known (see *Open items*).
 - **There is no threshold on mean pair weight.** A 0.5 threshold was considered and dropped as arbitrary. It would have marked about 14% of well-matched sites N/A, mostly sites with plenty of loss evidence (`loss_pairs.ipynb`). Sites with no habitat have no loss pairs, so they are already N/A.
 - **δ never affects who gets Good.** Good uses only the CI's lower end against 0. δ only decides between No better (solid, Poor) and Uncertain.
-- **δ is frozen** with this plan, before the full-run tiers are computed, and is not revisited after seeing the full-run map unless an error is found. Its sensitivity is reported instead (chunk 0, `tier_sensitivity.ipynb`):
+- **δ is frozen** with this plan, before the full-run tiers are computed, and is not revisited after seeing the full-run map unless an error is found. Its sensitivity is reported instead (full run, `full_run_sensitivity.ipynb`; chunk 0 gave 3.0%, 1.6%, 0.1% and 0.4%, `tier_sensitivity.ipynb`):
 
 
 | Change                          | Sites whose tier or hatching changes |
 | ------------------------------- | ------------------------------------ |
-| Condition δ 0.05 instead of 0.1 | 3.0%                                 |
-| Condition δ 0.2 instead of 0.1  | 1.6%                                 |
-| Loss δ halved                   | 0.1%                                 |
-| Loss δ doubled                  | 0.4%                                 |
+| Condition δ 0.05 instead of 0.1 | 3.5%                                 |
+| Condition δ 0.2 instead of 0.1  | 2.2%                                 |
+| Loss δ halved                   | 1.0%                                 |
+| Loss δ doubled                  | 1.5%                                 |
 
 
 The share of Better results is identical in every case.
@@ -168,6 +168,8 @@ If a site is not properly matched or has no usable relative score, its tier come
 - The CIs cover sampling noise, not bias from imperfect matching. The match gate covers that.
 - Relative effects grow as matches get worse (`score_distributions.ipynb`), which is why the gate requires every covariate to be balanced.
 - The coverage experiment's subsamples are scattered across large sites, while a small site's cells are next to each other and more alike. The minimum sample sizes may therefore be a little optimistic for small sites.
+- Relative loss is less often conclusive, and less often Better, for sites with little habitat (low mean pair weight; `relative_loss_by_weight.ipynb`). These sites are mostly Uncertain, so their relative level usually comes from relative condition alone. Their CIs are slightly too narrow rather than too wide (87.6% coverage at weight ≤ 0.25; `ci_coverage_by_weight.ipynb`). Wrongly Better stays at or below 5% at every weight, but No better is a little less reliable at low weight: about 8% of CIs fall wholly below the truth, against 5% for an exact CI.
+- Habitat loss includes loss without conversion, the driver that includes fire. The most negative relative loss scores are sites that lost 62–87% of their area almost entirely without conversion. Four of them are in Victoria, Australia, and their timing fits the 2019–20 bushfires, though fire data wasn't checked (`results_breakdown.ipynb`).
 
 ## Uncertainty method
 
@@ -250,7 +252,7 @@ Every score column is higher-is-better, including both loss scores.
 | `rel_loss_df`                | Satterthwaite degrees of freedom (not ×100)               |
 | `rel_loss_lo`, `rel_loss_hi` | 90% CI, ×100                                              |
 | `rel_loss_delta`             | The site's δ: 0.1 × `mean_pair_habitat_weight`            |
-| `rel_loss_result`            | Better / No better / Uncertain / N/A / not assessed       |
+| `rel_loss_result`            | Better / No better / Uncertain / too little loss (N/A) / not assessed. Written as "too little loss" because pandas reads "N/A" as missing |
 | `rel_loss_tier`              | 1 Better, 0 No better, blank otherwise                    |
 | `loss_pairs`                 | Matched pairs in which either cell lost habitat           |
 | `effective_loss_pairs`       | Effective number of loss pairs; relative loss is N/A below 5 |
@@ -272,6 +274,10 @@ Sites that fail the match gate keep their relative estimates and CIs, with resul
 
 ## Open items
 
-1. **Fix the regression adjustment and re-run.** Four sites have impossible adjusted scores (outside −1 to 1), and site 126263 has slopes of about 17,700 from nearly collinear covariates. Until then, the impossible-score guard keeps their relative results out of the tiers.
-2. **Run the uncertainty step on all 21 chunks** and write `cleaned_results.csv`. Once it has run, check the share of sites with a significant positive relative loss by mean pair weight, to confirm that habitat amount doesn't affect who gets Good.
+1. **Fix the regression adjustment and re-run.** Four sites have impossible adjusted scores (outside −1 to 1). The cause is a covariate that barely varies among a site's matched controls, not collinearity (`regression_adjustment.ipynb`; median condition number 3.5). At all four sites, `log_pop_density` has an SD among the controls under 0.3% of its SD among all matched cells, so its slope is extrapolated (about −1.1 million at site 555708881). Site 126263's slopes of about 17,700 have the same cause (SD ratio 0.028, condition number 3.4).
+   - Candidate fix: no slope for a covariate whose SD ratio is below 0.01. On the full run it removes every impossible score and moves only 8 relative condition and 12 relative loss scores by more than 1 SE. It would still keep site 126263's slope.
+   - Until the fix, the impossible-score guard keeps the four sites' relative results out of the tiers.
+2. **Find out why Better relative loss is rarer at low mean pair weight** (`relative_loss_by_weight.ipynb`). CI coverage by weight is checked (`ci_coverage_by_weight.ipynb`): low-weight CIs are not too wide, so the low Better rate comes from estimates that are small relative to their spread. Whether that reflects real differences in PA impact or how the score weights pairs is still open.
+3. **Relative condition mostly reflects the starting habitat gap** (`loss_habitat_imbalance.ipynb`, 4,910 well-matched sites with a relative loss CI). Starting habitat isn't a matching covariate, and its |SMD| is above 0.2 at 55–67% of these sites. Relative condition compares condition at the end of the window, and it correlates 0.83 with that gap: 92.5% of sites whose PA cells started with much more habitat (SMD > 0.5) are Better, against 5.8% of those that started with less (SMD ≤ −0.2). An approximate adjustment cuts Better from 49% to 32% of these sites. This design can't separate the PA's effect before the window from where PAs were placed.
+   - Deferred to a later model version, for example by matching on starting habitat or scoring condition change. Until then the national run stays consistent with this one.
 
