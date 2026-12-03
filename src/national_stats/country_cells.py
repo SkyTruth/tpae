@@ -22,7 +22,7 @@ from covariates.cell_features import (
     stack_pixels,
 )
 from covariates.export_covariate_stack import load_covariate_stack
-from sites.chunker import wdpa_features
+from sites.chunker import SITE_STATUSES
 from sites.site_selector import bounds_region
 from utils.retries import with_retries
 from utils.variables import (
@@ -39,6 +39,7 @@ from utils.variables import (
     OECMS_ASSET_ID,
     PAS_ASSET_ID,
     RAND_SEED,
+    SITE_REALMS,
 )
 
 # Country boundaries, one feature per country (ISO3 code in COUNTRY_ISO3_PROPERTY)
@@ -48,6 +49,10 @@ COUNTRY_ISO3_PROPERTY = "shapeGroup"
 INTERIOR_SCALE_M = 50
 # tileScale of requests that read interior_land_image, to fit its 50 m pixels in memory
 INTERIOR_TILE_SCALE = 16
+# WDPA as of December 2017, an Earth Engine asset not in the Data Catalog
+SNAPSHOT_ASSET_ID = "WCMC/WDPA/201712/polygons"
+# MARINE codes of Terrestrial (0) and Coastal (1) PAs in the snapshot's older schema
+SNAPSHOT_REALMS = ["0", "1"]
 # WDPA attributes downloaded for the PA summary
 PA_COLUMNS = [
     "SITE_ID",
@@ -79,30 +84,70 @@ def load_country(iso3):
     return country_fc.geometry(), country_gdf.set_crs("EPSG:4326").union_all()
 
 
-def national_pas(country_geom):
-    """PAs in wdpa_features designated before ANALYSIS_START_YR that intersect the
-    country, not clipped to it (server side)."""
-    return (
-        wdpa_features()
-        .filter(ee.Filter.lt("STATUS_YR", ANALYSIS_START_YR))
-        .filterBounds(country_geom)
+def pa_filters(fc):
+    """PAs in SITE_STATUSES that aren't UNESCO-MAB Biosphere Reserves."""
+    return fc.filter(ee.Filter.inList("STATUS", SITE_STATUSES)).filter(
+        ee.Filter.eq("DESIG_ENG", MAB_DESIGNATION).Not()
     )
+
+
+def national_pas(country_geom):
+    """PAs that intersect the country, not clipped to it, as in wdpa_features but by
+    designation year (server side):
+    - "dated": designated from 1 to ANALYSIS_START_YR - 1;
+    - "redated": undated (STATUS_YR 0) or designated from ANALYSIS_START_YR;
+    - "snapshot": PAs in the December 2017 WDPA, which dates re-dated PAs' land.
+    """
+    current = pa_filters(
+        ee.FeatureCollection(PAS_ASSET_ID).filter(
+            ee.Filter.inList("REALM", SITE_REALMS)
+        )
+    ).filterBounds(country_geom)
+    snapshot = pa_filters(
+        ee.FeatureCollection(SNAPSHOT_ASSET_ID).filter(
+            ee.Filter.inList("MARINE", SNAPSHOT_REALMS)
+        )
+    ).filterBounds(country_geom)
+    return {
+        "dated": current.filter(
+            ee.Filter.rangeContains("STATUS_YR", 1, ANALYSIS_START_YR - 1)
+        ),
+        "redated": current.filter(
+            ee.Filter.Or(
+                ee.Filter.eq("STATUS_YR", 0),
+                ee.Filter.gte("STATUS_YR", ANALYSIS_START_YR),
+            )
+        ),
+        "snapshot": snapshot,
+    }
 
 
 def pa_table(pas):
-    """PA_COLUMNS of every PA feature, without geometries."""
-    features = pas.select(PA_COLUMNS, None, False)
-    table = with_retries(
-        ee.data.computeFeatures,
-        {"expression": features, "fileFormat": "PANDAS_DATAFRAME"},
-        label="PA attributes",
-    )
-    return table.reindex(columns=PA_COLUMNS)
+    """PA_COLUMNS of every dated and re-dated PA feature (national_pas), without
+    geometries, with its layer."""
+    tables = []
+    for layer in ("dated", "redated"):
+        table = with_retries(
+            ee.data.computeFeatures,
+            {
+                "expression": pas[layer].select(PA_COLUMNS, None, False),
+                "fileFormat": "PANDAS_DATAFRAME",
+            },
+            label=f"PA attributes ({layer})",
+        )
+        tables.append(table.reindex(columns=PA_COLUMNS).assign(layer=layer))
+    return pd.concat(tables, ignore_index=True)
 
 
 def protected_land(pas):
-    """Every PA dissolved into one image: 1 = protected, 0 = not (server side)."""
-    return ee.Image(0).byte().paint(pas, 1).rename("protected")
+    """Protected land from national_pas (server side): 1 under a dated PA, or under a
+    re-dated PA on land in the December 2017 WDPA; 0 elsewhere."""
+
+    def paint(fc):
+        return ee.Image(0).byte().paint(fc, 1)
+
+    redated = paint(pas["redated"]).And(paint(pas["snapshot"]))
+    return paint(pas["dated"]).Or(redated).rename("protected")
 
 
 def interior_land_image(protected):
