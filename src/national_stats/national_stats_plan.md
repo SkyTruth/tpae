@@ -73,11 +73,18 @@ where A_c is the country's protected land (km²), f is one global sampling rate 
 - Minimizing the world variance for a fixed total, with a floor for every country, gives exactly n_c = max(m, λ A_c), if spread within countries is similar. Above the floor every cell stands for the same area, so the world score is close to a simple random sample of the world's protected land.
 - Power allocation (n_c ∝ A_c^q) is the textbook alternative, but it doesn't guarantee a national minimum.
 
-**Choosing the parameters:**
-- **m** is set by national precision: the smallest matched sample whose national CI is narrow relative to δ. Estimate it from the site-level SEs.
-- **f** is set by the compute budget. Tabulate n_c and the total for a few values of f, and compare the world's effective sample size with Yamane's.
+**Parameters (decided from `treatment_sample_size.ipynb`, using site-level results):**
+- **m = 800 matched cells.**
+  - At that size, relative condition is decisive (Better or No better) for 96% of large sites whatever the estimate. Relative loss is decisive for about 85%, given the sites' own estimates.
+  - A loss CI narrower than δ would take thousands to hundreds of thousands of cells, so it isn't the target.
+  - One usable relative score is enough for a relative level.
+- **f = one cell per 500 km² of protected land.**
+  - Seven countries go above the floor: Brazil (about 5,000 cells), Russia, Australia, USA, Canada, India and Venezuela. They hold 51% of the world's protected land.
+  - That makes 143,000 treatment cells in all, 10% more than the floor alone.
+  - The world effective sample size is 51,000, against 7,500 for Yamane.
+- **Controls:** countries above the floor draw 10 controls per treatment cell, with no 10,000 cap (`calc_n_control_samples`). That is about 8% more controls in all. Other countries keep 4,000–10,000.
 
-**Groups:** world IUCN and size-class scores get roughly f × (group area) cells, mostly from large countries. Small groups in floor countries may fail the 15-cell minimum, but they hold little protected land. Per-country group floors are only needed for national results by group.
+**Groups:** world IUCN and size-class scores get roughly f × (group area) cells, mostly from large countries. Small groups in floor countries may fail the 15-cell minimum, but they hold little protected land. National results by group aren't reported, so there are no per-country group floors.
 
 **To test:**
 - The floor is on matched cells, but cells are sampled before matching, and coverage varies (43% in the CRI test). Pad the floor by the expected coverage, or top up the sample after matching.
@@ -205,9 +212,8 @@ For each country, during development:
 
 1. **The size threshold for the 10 km rule.** To choose it, export distance bands per PA size class and compare each country's eligible control land.
 2. **PA size class boundaries** (km² of land).
-3. **Treatment sample size:** the floor m and rate f (see *Treatment sample size*), and whether national results by group are wanted, which would need per-country group floors.
-4. **Countries whose protected land is mostly missing from current WDPA.** Current WDPA has 109,000 km² of protected land in China, 1.2% of its land. The December 2017 WDPA had another 1.14M km² that no current PA covers, so a national result for China would describe a small part of its PAs. Russia (0.54M km²) and Morocco (0.11M km², 13 times its current protected land) have the same kind of gap (`status_yr_zero.ipynb`). Decide whether to flag these national results or leave them out of world figures.
-5. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
+3. **Countries whose protected land is mostly missing from current WDPA.** Current WDPA has 109,000 km² of protected land in China, 1.2% of its land. The December 2017 WDPA had another 1.14M km² that no current PA covers, so a national result for China would describe a small part of its PAs. Russia (0.54M km²) and Morocco (0.11M km², 13 times its current protected land) have the same kind of gap (`status_yr_zero.ipynb`). Decide whether to flag these national results or leave them out of world figures.
+4. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
 
 ## Implementation order
 
@@ -215,7 +221,7 @@ For each country, during development:
 2. Add land dated by the 2017 snapshot to `country_cells.national_pas` and `protected_land` (measured and decided in `status_yr_zero.ipynb`).
 3. Choose the size threshold, re-export the control mask, and switch `country_cells` to read it. Add the cross-border control sample.
 4. Tag treatment cells with PA attributes.
-5. Choose the treatment sample's floor m (from the site-level SEs) and rate f (from a table of n_c and totals), and replace `calc_n_treatment` in `country_cells`.
+5. Replace `calc_n_treatment` in `country_cells` with the floor-plus-rate rule (m = 800, one cell per 500 km²), and lift the control cap for countries above the floor.
 6. Write a production run over all countries. It saves per country the cells, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums, and the unweighted mean loss difference.
 7. Write a script that adds CIs and tiers, like `cleaned_results.py`, and one for the aggregation.
 8. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA).
