@@ -14,7 +14,7 @@ Each country's protected land is analyzed as one site and compared with unprotec
 
 ## What a national result means
 
-- **The estimand is the average effect of protection per km² of protected land** in the country, over 2018–2022, for PAs designated by 2017.
+- **The estimand is the average effect of protection per km² of protected land** in the country, over 2018–2022, for land protected by 2017.
 - **It is area-weighted, so large PAs dominate.** It answers "how is this country's protected land doing?", not "how does the typical PA do?"
 - **Relative results describe the matched part of the protected land.** The representativeness check (matched vs all sampled PA cells) makes sure that part looks like the whole, as at site level.
 
@@ -28,16 +28,21 @@ As built in `country_cells.py` and `notebooks/national_stats.ipynb`:
   - Terrestrial or Coastal;
   - Inscribed, Adopted, Designated or Established;
   - not a UNESCO-MAB Biosphere Reserve;
-  - designated 1–2017.
+  - designated 1–2017, or undated (STATUS_YR 0) or dated 2018 or later on land already protected in December 2017 (below).
 - **PAs are painted onto one 0/1 layer**, so overlapping and adjacent PAs merge and none is double-counted. PAs are not clipped; the country is the region of every Earth Engine step, so only the parts of cross-border PAs inside the country are used.
-- **Start year is 2018 for every country.** PAs designated 2018 or later are left out, since they would need shorter windows of their own. An earlier idea was a separate pseudo-site for each start year (up to 4 per country); it is not in this version.
+- **Undated and re-dated PAs are dated with the December 2017 WDPA.** Year-0 PAs and PAs now dated 2018 or later count only where their land was already protected in `WCMC/WDPA/201712/polygons`, with the same filters (MARINE 0 or 1 for Terrestrial or Coastal). Current WDPA still decides what is protected; the snapshot only dates it.
+  - Protected land is painted as: dated PAs, or (year-0 or later PAs and snapshot PAs).
+  - This adds 0.71M km² of year-0 land and 0.57M km² of later-dated land to the 16.7M km² dated 1–2017, +7.7% (`status_yr_zero.ipynb`). It restores most of the protected land of Indonesia, Nigeria, Côte d'Ivoire, Tanzania and Senegal, and leaves out Emerald Network sites and PAs new since 2017.
+  - IDs don't carry over between WDPA versions, so the snapshot is used spatially, not matched by ID.
+  - The snapshot isn't in the Earth Engine Data Catalog. It is one of the dated WDPA versions in `projects/earthengine-public/assets/WCMC/WDPA`, which `ee.data.listAssets` lists. Its contents match December 2017: no PA is dated after 2017, and its feature count lies between the July 2017 and January 2018 versions.
+- **Start year is 2018 for every country.** Land first protected in 2018 or later is left out, since it would need a shorter window of its own. An earlier idea was a separate pseudo-site for each start year (up to 4 per country); it is not in this version.
 
 ## Cells and matching
 
 - **Treatment cells:** a random sample of 1 km land cells fully inside the protected land (checked at 50 m) whose centers are in the country. The sample is proportional to the country's protected land, with a floor (see *Treatment sample size*).
 - **PA attributes on treatment cells (to add).** Before dissolving, tag each treatment cell with:
   - IUCN category: where PAs overlap, the strictest (Ia > Ib > II > III > IV > V > VI > not reported/assigned/applicable);
-  - designation year: where PAs overlap, the earliest;
+  - designation year: where PAs overlap, the earliest; "before 2018, unknown" on land dated only by the 2017 snapshot;
   - PA size class: from the land area (GIS_AREA − GIS_M_AREA) of the largest intersecting PA, among the PAs listed under *Protected land*, so a small PA inside a larger one takes the larger size. Each WDPA feature counts on its own, not summed by SITE_ID, because a site's parcels are often disconnected. In Earth Engine, paint the areas with a max reducer (`reduceToImage`) and take the max over the cell. Class boundaries are an open item;
   - parent country (PRNT_ISO3), so territory results can also be combined by sovereign country (e.g. Greenland with Denmark).
 
@@ -192,7 +197,7 @@ For each country, during development:
 ## Not in this version
 
 - **Starting habitat as a matching covariate, or a change-based condition score.** At site level, relative condition mostly reflects the starting-habitat gap between PA cells and their controls (`data_analysis_plan.md`, open item 3), and national results will too. This is deferred to a later model version to stay consistent with the site-level run.
-- **PAs designated 2018 or later**, which would need start-year pseudo-sites.
+- **Land first protected in 2018 or later**, which would need start-year pseudo-sites.
 - **OECMs as protected land.** OECMs are used only in the control mask.
 - **Size class from contiguous protected area** (adjacent PAs merged). It would capture ecological size better where small PAs adjoin, but it's too expensive to compute.
 
@@ -201,13 +206,13 @@ For each country, during development:
 1. **The size threshold for the 10 km rule.** To choose it, export distance bands per PA size class and compare each country's eligible control land.
 2. **PA size class boundaries** (km² of land).
 3. **Treatment sample size:** the floor m and rate f (see *Treatment sample size*), and whether national results by group are wanted, which would need per-country group floors.
-4. **PAs with no designation year (STATUS_YR 0)** are left out by the 1–2017 rule. Measure how much of each country's protected land has STATUS_YR 0, then decide whether and how to include it.
+4. **Countries whose protected land is mostly missing from current WDPA.** Current WDPA has 109,000 km² of protected land in China, 1.2% of its land. The December 2017 WDPA had another 1.14M km² that no current PA covers, so a national result for China would describe a small part of its PAs. Russia (0.54M km²) and Morocco (0.11M km², 13 times its current protected land) have the same kind of gap (`status_yr_zero.ipynb`). Decide whether to flag these national results or leave them out of world figures.
 5. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
 
 ## Implementation order
 
 1. Merge `data_analysis` into `national_stats`.
-2. Measure each country's STATUS_YR 0 protected land, and decide whether and how to include it.
+2. Add land dated by the 2017 snapshot to `country_cells.national_pas` and `protected_land` (measured and decided in `status_yr_zero.ipynb`).
 3. Choose the size threshold, re-export the control mask, and switch `country_cells` to read it. Add the cross-border control sample.
 4. Tag treatment cells with PA attributes.
 5. Choose the treatment sample's floor m (from the site-level SEs) and rate f (from a table of n_c and totals), and replace `calc_n_treatment` in `country_cells`.
