@@ -2,7 +2,7 @@
 
 Site-level results describe individual PAs but can't be aggregated into headline statistics. Evaluated sites aren't a representative sample of PAs, overlapping PA area is double-counted, and each site has its own local control region. The national run answers the aggregate questions instead: how effective is a country's protected land, and are the world's PAs effective?
 
-Each country's protected land is analyzed as one site and compared with unprotected land in the same country. National results then combine into world, regional and IUCN-category results.
+Each country's protected land is analyzed as one site and compared with unprotected land in the same country, or in neighbouring countries as a fallback. National results then combine into world, regional and IUCN-category results.
 
 **The national run methodology stays consistent with the site-level run** (`src/data_analysis/data_analysis_plan.md`). It uses the same covariates, matching, scores, uncertainty method, match gate, thresholds, δ and tier tables. This plan describes only what differs.
 
@@ -34,15 +34,51 @@ As built in `country_cells.py` and `notebooks/national_stats.ipynb`:
 
 ## Cells and matching
 
-- **Treatment cells:** a random sample of 1 km land cells fully inside the protected land (checked at 50 m) whose centers are in the country. The sample is sized as for a site (`calc_n_treatment`).
+- **Treatment cells:** a random sample of 1 km land cells fully inside the protected land (checked at 50 m) whose centers are in the country. The sample is proportional to the country's protected land, with a floor (see *Treatment sample size*).
 - **PA attributes on treatment cells (to add).** Before dissolving, tag each treatment cell with:
   - IUCN category: where PAs overlap, the strictest (Ia > Ib > II > III > IV > V > VI > not reported/assigned/applicable);
   - designation year: where PAs overlap, the earliest;
-  - PA size class (see *Open items*).
+  - PA size class: from the land area (GIS_AREA − GIS_M_AREA) of the largest intersecting PA, among the PAs listed under *Protected land*, so a small PA inside a larger one takes the larger size. Each WDPA feature counts on its own, not summed by SITE_ID, because a site's parcels are often disconnected. In Earth Engine, paint the areas with a max reducer (`reduceToImage`) and take the max over the cell. Class boundaries are an open item;
+  - parent country (PRNT_ISO3), so territory results can also be combined by sovereign country (e.g. Greenland with Denmark).
 
   Matching ignores the tags. They are used only to break results down by group (see *Aggregation*).
 - **Control cells:** land anywhere in the country, on the 3 km grid, with no 200 km limit, read from the control mask (below).
+- **Cross-border fallback (to add).** A cross-border result with a warning flag is better than no result.
+  - A second control sample is drawn from land in neighbouring countries within 200 km of the border, as at site level. It is added to the in-country sample, so in-country control density doesn't drop.
+  - The matching waterfall uses it only for treatment cells with no in-caliper control of the same biome in their own country, through the ecoregion and biome pools, which ignore country.
+  - A country with any cross-border pairs gets a warning flag and reports its cross-border share (`calc_cross_border_share`).
+  - Countries with no land neighbours within 200 km, such as many islands, get no fallback.
 - **Covariates and matching:** the site-level covariates and Mahalanobis matching. Exact strata are country × ecoregion, with the same fallbacks (country × biome, ecoregion, biome), which keeps controls local within large countries.
+
+## Treatment sample size (to do)
+
+**Each country's sample is proportional to its protected land, with a floor:**
+
+n_c = min(all of the country's cells, max(m, f × A_c))
+
+where A_c is the country's protected land (km²), f is one global sampling rate (cells per km²), and m is the minimum sample per country.
+
+**Why not `calc_n_treatment`:**
+- Yamane's formula (e = 0.05, floor 200) gives about 290 cells at 1,000 km² of protected land, 370 at 5,000 km², and never more than 400, so every country gets about the same sample.
+- Its e is a ±5% margin on a 50/50 proportion, unrelated to the scores' variance or δ.
+
+**Allocation affects precision, not fairness:**
+- The aggregation's area weights give each matched cell weight A_c/n_c, so every km² of protected land counts equally in the world score, whatever the allocation. The area-weighted mean of national scores equals the mean of all matched pairs pooled with these weights. For relative loss, this needs the mean pair weight in the combination weight (see *Aggregation*).
+- With equal allocation, the world variance Σ W_c² σ² / n_c (W_c is the country's share of the world's protected land) is dominated by the few countries that hold most protected land. About 400 cells per country then act like about 400 / Σ W_c² cells, probably several thousand of the ~80,000 sampled.
+- Minimizing the world variance for a fixed total, with a floor for every country, gives exactly n_c = max(m, λ A_c), if spread within countries is similar. Above the floor every cell stands for the same area, so the world score is close to a simple random sample of the world's protected land.
+- Power allocation (n_c ∝ A_c^q) is the textbook alternative, but it doesn't guarantee a national minimum.
+
+**Choosing the parameters:**
+- **m** is set by national precision: the smallest matched sample whose national CI is narrow relative to δ. Estimate it from the site-level SEs.
+- **f** is set by the compute budget. Tabulate n_c and the total for a few values of f, and compare the world's effective sample size with Yamane's.
+
+**Groups:** world IUCN and size-class scores get roughly f × (group area) cells, mostly from large countries. Small groups in floor countries may fail the 15-cell minimum, but they hold little protected land. Per-country group floors are only needed for national results by group.
+
+**To test:**
+- The floor is on matched cells, but cells are sampled before matching, and coverage varies (43% in the CRI test). Pad the floor by the expected coverage, or top up the sample after matching.
+- The site run never matched more than 400 treatment cells per site. Large countries may get thousands, and the optimal solver stops at 2,000 nodes or 60 s, so check its run time and balance at that size (BRA).
+
+The code change is the `calc_n_treatment` call in `country_cells.sample_treatment_cells`. The aggregation is unchanged.
 
 ## Control mask (to do)
 
@@ -59,7 +95,7 @@ As built in `country_cells.py` and `notebooks/national_stats.ipynb`:
 
 **New rule:**
 - **Hard:** no control cell contains any protected land. This applies to every PA and OECM in all realms, except UNESCO-MAB Biosphere Reserve PAs.
-- **Soft:** control cells are at least 10 km from PAs above a size threshold. Smaller PAs only need to be outside the cell.
+- **Soft:** control cells are at least 10 km from PAs above a size threshold. Smaller PAs only need to be outside the cell. Size is each feature's land area (GIS_AREA − GIS_M_AREA), as for the size class tag, so "large PA" means the same thing in both places.
 
 **Build:**
 - Re-run `src/cells/export_control_mask.py` with the size rule. It makes a global 1 km mask on the covariate grid, with distances from a distance transform on a Web Mercator grid.
@@ -96,7 +132,7 @@ For each country, during development:
 
 - **Control land:** its share of land eligible as control under the new mask.
 - **Matching:** match coverage, representativeness and balance.
-- **Countries with too little control land, or that fail the gate,** need a fallback. The choice is to pool controls from neighbouring countries, or to report no relative estimate. See *Open items*.
+- **Cross-border use:** which countries use the cross-border fallback, and for what share of pairs. Countries that still fail the gate get absolute results only.
 - **Run time:**
   - Large countries may time out at the treatment cell step.
   - Absolute effectiveness takes two requests per 100 km piece.
@@ -106,7 +142,7 @@ For each country, during development:
 
 ### World, regional and group tiers
 
-**Combine the scores, then apply the tier rules; never combine tiers.** The world's protected land is treated as one site. Its four scores combine the national scores, and the same thresholds, δ, and 2×2 and 3×3 tables turn them into one of the five tiers. Regions and IUCN groups work the same way.
+**Combine the scores, then apply the tier rules; never combine tiers.** The world's protected land is treated as one site. Its four scores combine the national scores, and the same thresholds, δ, and 2×2 and 3×3 tables turn them into one of the five tiers. Regions (defined once results are in) and IUCN groups work the same way.
 
 | Score | Combined as |
 | --- | --- |
@@ -115,13 +151,31 @@ For each country, during development:
 | Relative loss | Mean of national scores weighted by protected land area × mean pair weight, so it stays habitat-weighted like the national score. δ uses the combined mean pair weight. |
 
 - **Uncertainty:** countries are independent samples, so SE = √(Σ w² SE²) with weights summing to 1, and df comes from Welch–Satterthwaite. Better, No better and Uncertain follow from the 90% t-CI, as at site level.
-- **IUCN categories** (and size classes) come from the cell tags. Within each country, a group's relative scores come from its own treatment cells and their matched pairs, with balance checked within the group. The national group scores then combine as above.
+- **IUCN categories** (and size classes, designation years and biomes) come from the cell tags. Within each country, a group's relative scores come from its own treatment cells and their matched pairs, with balance checked within the group (see *Balance at aggregate levels*). The national group scores then combine as above.
 - **Coverage:** absolute scores cover every country, but relative scores cover only countries with relative results. Report that share of protected land, e.g. "relative results cover 85% of the world's protected land". Don't impute missing countries.
+
+### Balance at aggregate levels
+
+**Combining whole countries needs no new balance check.** This covers the world, and regions made of whole countries.
+- Every pair except flagged cross-border fallback pairs is within one country, so country acts as an exact matching stratum for nearly all pairs.
+- The world's mean covariate gap is the area-weighted mean of the country gaps. The world SD includes spread between countries as well as within them, so it is at least the average country SD. So if every included country has |SMD| ≤ 0.2, so does the world, as long as the world SMD is weighted the same way as the scores.
+
+**Two diagnostics are reported, not used as gates:**
+- **Area-weighted signed SMD of each covariate across countries.** Averaging shrinks the CI but not bias, so a small imbalance in the same direction in most countries can matter against the much narrower world CI. The regression adjustment removes its linear part within each country.
+- **Covered vs uncovered protected land.** Countries that fail the gate drop out of relative results, which is the world-level version of the representativeness check. Alongside the coverage share, compare absolute condition, absolute loss and covariates between the two.
+
+**Groups that split a country's pairs are re-checked within each country × group.** These are IUCN categories, size classes, designation years, biomes, and any region that cuts through countries.
+- The matching aims for |SMD| ≤ 0.2 over the country's pairs as a whole, so it can offset one group's imbalance against another's. Per-covariate calipers (1 pooled SD) are much looser than 0.2, and groups are more uniform than the whole country, so the same gap gives a larger SMD.
+- Every matching stratum, fallbacks included, lies within one biome, so controls always share their PA cell's biome. The other covariates still need the check.
+- Run the site diagnostics on the group's pairs, with the group's treatment cells as the pre-match treatment pool and the country's controls as the control pool. Apply the same gate, including representativeness (matched vs all sampled group cells) and at least 15 matched cells.
+- A country × group that fails drops out of that group's aggregate and counts against its coverage.
+- The regression adjustment still applies pair by pair, with slopes fit on all the country's matched controls.
+- If many groups fail during development, apply the balance target to each country × group in the matching. Matching would then use the tags (see *Cells and matching*).
 
 ### Spread across national tiers
 
 - **Share of the world's (or a region's) protected land in each national tier.** For example: "40% of protected land is in countries rated Highly or Fully Effective."
-- **A world map of national tiers,** color coded by effectiveness.
+- **A world map of national tiers.**
 
 ### Avoided habitat loss in km²
 
@@ -140,22 +194,23 @@ For each country, during development:
 - **Starting habitat as a matching covariate, or a change-based condition score.** At site level, relative condition mostly reflects the starting-habitat gap between PA cells and their controls (`data_analysis_plan.md`, open item 3), and national results will too. This is deferred to a later model version to stay consistent with the site-level run.
 - **PAs designated 2018 or later**, which would need start-year pseudo-sites.
 - **OECMs as protected land.** OECMs are used only in the control mask.
+- **Size class from contiguous protected area** (adjacent PAs merged). It would capture ecological size better where small PAs adjoin, but it's too expensive to compute.
 
 ## Open items
 
 1. **The size threshold for the 10 km rule.** To choose it, export distance bands per PA size class and compare each country's eligible control land.
-2. **A fallback for countries with too little control land or a failed match gate:** pool neighbours' controls, or report no relative estimate.
-3. **PA size classes,** and which PA's size a treatment cell takes where PAs of different sizes overlap.
-4. **The region definition** for regional results.
-5. **Sample size for groups.** The treatment sample is sized for the whole country, so small IUCN groups may have too few matched cells. They may need oversampling.
-6. **PAs with no designation year (STATUS_YR 0)** are left out by the 1–2017 rule. Check how much protected land that drops in each country.
-7. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
+2. **PA size class boundaries** (km² of land).
+3. **Treatment sample size:** the floor m and rate f (see *Treatment sample size*), and whether national results by group are wanted, which would need per-country group floors.
+4. **PAs with no designation year (STATUS_YR 0)** are left out by the 1–2017 rule. Measure how much of each country's protected land has STATUS_YR 0, then decide whether and how to include it.
+5. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
 
 ## Implementation order
 
 1. Merge `data_analysis` into `national_stats`.
-2. Choose the size threshold, re-export the control mask, and switch `country_cells` to read it.
-3. Tag treatment cells with PA attributes.
-4. Write a production run over all countries. It saves per country the cells, matched pairs, absolute and relative rows, diagnostics, area and intactness sums, and the unweighted mean loss difference.
-5. Write a script that adds CIs and tiers, like `cleaned_results.py`, and one for the aggregation.
-6. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA).
+2. Measure each country's STATUS_YR 0 protected land, and decide whether and how to include it.
+3. Choose the size threshold, re-export the control mask, and switch `country_cells` to read it. Add the cross-border control sample.
+4. Tag treatment cells with PA attributes.
+5. Choose the treatment sample's floor m (from the site-level SEs) and rate f (from a table of n_c and totals), and replace `calc_n_treatment` in `country_cells`.
+6. Write a production run over all countries. It saves per country the cells, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums, and the unweighted mean loss difference.
+7. Write a script that adds CIs and tiers, like `cleaned_results.py`, and one for the aggregation.
+8. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA).
