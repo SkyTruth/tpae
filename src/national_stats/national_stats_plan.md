@@ -146,8 +146,8 @@ For each country, during development:
 - **Matching:** match coverage, representativeness and balance.
 - **Cross-border use:** which countries use the cross-border fallback, and for what share of pairs. Countries that still fail the gate get absolute results only.
 - **Run time:**
-  - Large countries may time out at the treatment cell step.
-  - Absolute effectiveness takes two requests per 100 km piece.
+  - Counting interior cells over a whole large country times out (Indonesia, even with dated PAs only). Counted in 100 km pieces, it takes about 1 minute, so treatment cells are counted and sampled by piece (implementation step 5).
+  - Absolute effectiveness takes two requests per 100 km piece. Indonesia's 930 requests, 30 at a time, took 10–13 minutes. There were 228 "too many concurrent aggregations" retries across two runs, each waiting 30–120 s. Check whether about 20 requests at a time is faster.
 - **CRI test:** the earlier test (before the MAB exclusion) matched only 43% of treatment cells and found 587 in-country controls. Re-check it with the new mask.
 
 ## Aggregation
@@ -221,7 +221,7 @@ For each country, during development:
 2. Add land dated by the 2017 snapshot to `country_cells.national_pas` and `protected_land` (measured and decided in `status_yr_zero.ipynb`).
 3. Choose the size threshold, re-export the control mask, and switch `country_cells` to read it. Add the cross-border control sample.
 4. Tag treatment cells with PA attributes.
-5. Replace `calc_n_treatment` in `country_cells` with the floor-plus-rate rule (m = 800, one cell per 500 km²), and lift the control cap for countries above the floor.
+5. Replace `calc_n_treatment` in `country_cells` with the floor-plus-rate rule (m = 800, one cell per 500 km²), and lift the control cap for countries above the floor. Count and sample treatment cells by 100 km piece in `sample_treatment_cells`, with each piece's share of the sample proportional to its interior cells.
 6. Write a production run over all countries. It saves per country the cells, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums, and the unweighted mean loss difference.
 7. Write a script that adds CIs and tiers, like `cleaned_results.py`, and one for the aggregation.
 8. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA).

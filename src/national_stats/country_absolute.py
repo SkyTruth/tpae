@@ -6,6 +6,8 @@ country, reduced over the country in grid pieces (site_chunks).
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import ee
+
 from absolute_effectiveness.absolute_effectiveness import (
     COLUMNS as SITE_COLUMNS,
     DRIVER_COLUMNS,
@@ -144,11 +146,13 @@ def fill_absolute_row(row, groups, intactness_sums):
     )
 
 
-def analyze_country(country, start_yr, country_shape, pas, n_workers=MAX_EE_REQUESTS):
-    """One results row (COLUMNS) for all PA pixels in the country.
+def analyze_country(
+    country, start_yr, country_shape, protected, n_workers=MAX_EE_REQUESTS
+):
+    """One results row (COLUMNS) for all protected pixels in the country.
 
     country_shape: the country's shapely geometry (EPSG:4326), cut into site_chunks
-    pieces; pas: the PAs whose pixels are analyzed (not clipped to the country). Two
+    pieces; protected: 0/1 protected land image (country_cells.protected_land). Two
     requests per piece (areas and intactness), n_workers at a time.
     """
     row = {"country": country, "start_year": start_yr, "end_year": ANALYSIS_END_YR}
@@ -156,18 +160,17 @@ def analyze_country(country, start_yr, country_shape, pas, n_workers=MAX_EE_REQU
     # Input images are read within the country and the intactness kernel's reach
     inputs_region = bounds_region(country_shape, KERNEL_RADIUS_M)
     rasters = country_rasters(inputs_region, start_yr)
-    masks = {name: rasters[name] for name in AREA_NAMES}
+    # Masks count only protected pixels
+    masks = {name: rasters[name].updateMask(protected) for name in AREA_NAMES}
 
     def piece_areas(piece):
-        # Areas within the PA polygons in the piece
         return loss_analyzer.sum_areas_by_group_km2(
-            (pas.filterBounds(piece), piece), masks, rasters["group"]
+            (ee.FeatureCollection(piece), piece), masks, rasters["group"]
         )
 
     def piece_intactness(piece):
-        piece_pas = pas.filterBounds(piece)
         return condition_analyzer.intactness_sums(
-            rasters["intactness"].clipToCollection(piece_pas), piece
+            rasters["intactness"].updateMask(protected), piece
         )
 
     jobs = [
