@@ -12,11 +12,12 @@ import math
 
 import ee
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 
 from cells.export_control_mask import MERCATOR_CRS, load_control_mask
 from cells.get_control_cells import calc_n_control_samples, points_to_cells
-from cells.get_treatment_cells import calc_n_treatment, land_mask
+from cells.get_treatment_cells import land_mask
 from covariates.cell_features import (
     TILE_PX,
     covariate_image,
@@ -25,8 +26,9 @@ from covariates.cell_features import (
     stack_pixels,
 )
 from covariates.export_covariate_stack import load_covariate_stack
+from matching.match_cells import match_treatment_control_mdm
 from sites.chunker import SITE_STATUSES
-from sites.site_selector import bounds_region
+from sites.site_selector import bounds_region, site_chunks
 from utils.retries import with_retries
 from utils.variables import (
     ANALYSIS_START_YR,
@@ -60,6 +62,14 @@ SNAPSHOT_REALMS = ["0", "1"]
 # the reach covers CONTROL_OUTER_BUFFER_M up to about 67° latitude
 RING_SCALE_M = 4000
 RING_NEIGHBORHOOD_PX = 128
+# Matched treatment cells to aim for: one per KM2_PER_TREATMENT_CELL of protected land,
+# at least TREATMENT_FLOOR (national_stats_plan.md)
+TREATMENT_FLOOR = 800
+KM2_PER_TREATMENT_CELL = 500
+# Treatment cells drawn per target cell, for topping up where match coverage is low
+TREATMENT_OVERSAMPLE = 2
+# Earth Engine requests in flight at once when counting and sampling pieces
+N_PIECE_WORKERS = 20
 # WDPA attributes downloaded for the PA summary
 PA_COLUMNS = [
     "SITE_ID",
@@ -168,17 +178,56 @@ def interior_land_image(protected):
     return interior.And(land_mask()).rename("interior")
 
 
-def count_cells(image, region, scale_m=CELL_SIZE_M, tile_scale=1):
-    """Number of pixels of a 0/1 image that are 1, with centers in region."""
+def count_piece_cells(protected, interior, piece):
+    """Land cells with centers in piece: with protected land at the center (protected)
+    and fully inside it (interior)."""
+    image = ee.Image.cat(
+        [
+            protected.And(land_mask()).rename("protected"),
+            interior.rename("interior"),
+        ]
+    )
     stats = image.reduceRegion(
         ee.Reducer.sum().unweighted(),
-        region,
+        piece,
         crs=EE_CRS_METERS,
-        scale=scale_m,
+        scale=CELL_SIZE_M,
         maxPixels=MAX_PIXELS,
-        tileScale=tile_scale,
+        tileScale=INTERIOR_TILE_SCALE,
     )
-    return round(with_retries(stats.getInfo, label="Cell count").popitem()[1])
+    return {name: round(n) for name, n in stats.getInfo().items()}
+
+
+def map_requests(fn, items, label, n_workers=N_PIECE_WORKERS):
+    """fn(item) for each item, with retries, n_workers at a time, in order."""
+    executor = ThreadPoolExecutor(max_workers=n_workers)
+    try:
+        return list(
+            executor.map(
+                lambda i: with_retries(fn, items[i], label=f"{label} {i}"),
+                range(len(items)),
+            )
+        )
+    finally:
+        # Stop unstarted requests if one failed or was interrupted
+        executor.shutdown(cancel_futures=True)
+
+
+def allocate(n, sizes):
+    """n split across pieces in proportion to sizes, by largest remainder; no piece gets
+    more than its size if n is at most their sum."""
+    shares = np.asarray(sizes) * n / sum(sizes)
+    counts = np.floor(shares).astype(int)
+    # The rest go to the pieces with the largest fractional shares
+    counts[np.argsort(counts - shares)[: n - counts.sum()]] += 1
+    return counts.tolist()
+
+
+def calc_n_treatment_national(n_protected, n_interior):
+    """Matched treatment cells to aim for: one per KM2_PER_TREATMENT_CELL of protected
+    land (n_protected 1 km cells), at least TREATMENT_FLOOR, at most n_interior."""
+    by_rate = math.ceil(n_protected / KM2_PER_TREATMENT_CELL)
+    return min(n_interior, max(TREATMENT_FLOOR, by_rate))
 
 
 def sample_points_in(mask, region, n_samples, scale_m, site_id, tile_scale=1):
@@ -202,27 +251,64 @@ def sample_points_in(mask, region, n_samples, scale_m, site_id, tile_scale=1):
     return points.map(lambda f: f.set("site_id", site_id))
 
 
-def sample_treatment_cells(country, country_geom, interior):
-    """A random sample of the country's interior land cells (from
-    interior_land_image), sized by calc_n_treatment, and the number of interior land
-    cells."""
-    n_interior = count_cells(interior, country_geom, tile_scale=INTERIOR_TILE_SCALE)
-    if n_interior < MIN_TREATMENT_CELLS:
+def sample_treatment_cells(country, country_shape, protected, interior):
+    """The country's treatment cells in random order, so any first n are a random sample
+    of its interior land cells (interior_land_image), and the counts that sized them:
+    n_protected and n_interior land cells, and n_target (calc_n_treatment_national).
+
+    Cells are counted and sampled by site_chunks piece, each piece's sample in
+    proportion to its interior cells. TREATMENT_OVERSAMPLE times n_target is drawn, for
+    match_country_cells to top up from.
+    """
+    pieces = site_chunks(country_shape)
+    piece_counts = map_requests(
+        lambda piece: count_piece_cells(protected, interior, piece),
+        pieces,
+        "Count piece",
+    )
+    piece_interior = [c["interior"] for c in piece_counts]
+    counts = {
+        "n_protected": sum(c["protected"] for c in piece_counts),
+        "n_interior": sum(piece_interior),
+    }
+    if counts["n_interior"] < MIN_TREATMENT_CELLS:
         raise ValueError(
             f"{country}: fewer than {MIN_TREATMENT_CELLS} land treatment cells "
-            f"available ({n_interior})"
+            f"available ({counts['n_interior']})"
         )
-    points = sample_points_in(
-        interior,
-        country_geom,
-        calc_n_treatment(n_interior),
-        CELL_SIZE_M,
-        country,
-        tile_scale=INTERIOR_TILE_SCALE,
+    counts["n_target"] = calc_n_treatment_national(
+        counts["n_protected"], counts["n_interior"]
     )
-    cells = with_retries(points_to_cells, points, label="Treatment cells")
+    n_draw = min(counts["n_interior"], TREATMENT_OVERSAMPLE * counts["n_target"])
+    jobs = [
+        (piece, n)
+        for piece, n in zip(pieces, allocate(n_draw, piece_interior))
+        if n > 0
+    ]
+
+    def sample_piece(job):
+        piece, n = job
+        points = sample_points_in(
+            interior,
+            piece,
+            n,
+            CELL_SIZE_M,
+            country,
+            tile_scale=INTERIOR_TILE_SCALE,
+        )
+        return points_to_cells(points)
+
+    cells = pd.concat(
+        map_requests(sample_piece, jobs, "Sample piece"), ignore_index=True
+    )
+    # Random order, so any first n cells are a random sample
+    cells = cells.sample(frac=1, random_state=RAND_SEED, ignore_index=True)
     cells["protected"] = 1
-    return cells, n_interior
+    print(
+        f"{country}: {len(pieces)} piece(s), {len(cells)} treatment cells drawn for "
+        f"a target of {counts['n_target']}"
+    )
+    return cells, counts
 
 
 def control_land_image():
@@ -275,16 +361,18 @@ def sample_controls(country, region, n_samples, mask=None):
 
 
 def sample_control_cells(country, country_geom, country_shape, n_treat):
-    """Control cells: calc_n_control_samples(n_treat) in the country, and as many in
-    neighbouring countries within CONTROL_OUTER_BUFFER_M of its border (the cross-border
-    fallback), each from sample_controls."""
-    n_samples = calc_n_control_samples(n_treat)
-    in_country, spacing_m = sample_controls(country, country_geom, n_samples)
+    """Control cells for n_treat target treatment cells, each sample from
+    sample_controls: calc_n_control_samples(n_treat) with no cap in the country, and
+    with its usual cap in neighbouring countries within CONTROL_OUTER_BUFFER_M of its
+    border (the cross-border fallback)."""
+    in_country, spacing_m = sample_controls(
+        country, country_geom, calc_n_control_samples(n_treat, maximum=math.inf)
+    )
     print(f"In-country control cells: {len(in_country)} on the {spacing_m} m grid")
     cross_border, spacing_m = sample_controls(
         country,
         bounds_region(country_shape, CONTROL_OUTER_BUFFER_M),
-        n_samples,
+        calc_n_control_samples(n_treat),
         neighbour_mask(country_geom),
     )
     print(f"Cross-border control cells: {len(cross_border)} on the {spacing_m} m grid")
@@ -328,3 +416,32 @@ def extract_country_covariates(cells, n_workers=EE_N_WORKERS):
     cells_df = drop_invalid_cells(cells_df.reset_index(drop=True))
     # Columns in alphabetical order, as extract_cell_covariates.py saves them
     return cells_df[sorted(cells_df.columns)]
+
+
+def match_country_cells(cells_df, n_target):
+    """match_treatment_control_mdm on the first n_target treatment cells (by cell_ID,
+    a random sample when cells come from sample_treatment_cells) and every control
+    cell. If fewer than n_target match and more were drawn, match once more with enough
+    first cells for n_target at the first match coverage.
+
+    Returns match_df, treat_df, control_df and the cells used.
+    """
+    treat_ids = cells_df.loc[cells_df["protected"] == 1, "cell_ID"].sort_values()
+
+    def match_first(n):
+        used = cells_df[
+            (cells_df["protected"] == 0) | cells_df["cell_ID"].isin(treat_ids.iloc[:n])
+        ]
+        return (*match_treatment_control_mdm(used), used)
+
+    n_used = min(n_target, len(treat_ids))
+    results = match_first(n_used)
+    n_matched = results[0]["treat_cell_id"].nunique()
+    if 0 < n_matched < n_target and n_used < len(treat_ids):
+        n_used = min(len(treat_ids), math.ceil(n_used * n_target / n_matched))
+        print(
+            f"Matched {n_matched} of a target of {n_target}; "
+            f"matching again with the first {n_used} treatment cells"
+        )
+        results = match_first(n_used)
+    return results
