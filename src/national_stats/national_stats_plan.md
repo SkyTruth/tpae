@@ -176,6 +176,9 @@ For each country, during development:
   - all 4,000 in-country controls came from the 1 km grid, and the cross-border ones (Nicaragua, Panama) from the 3 km grid;
   - 78.5% of treatment cells matched, 17% of pairs cross-border, and every covariate SMD ≤ 0.191;
   - the report card says Caution: cross-border pairs are over 10%, and matched treatment cells differ from all treatment cells (SMD 0.444).
+- **CRI with step 5** (target 800, top-up, first mask export): 798 matched of 979 cells used, and the sampling fraction is 0.090.
+  - Relative condition is 0.047, 90% CI 0.027–0.067. Relative loss is 0.15 percentage points per year, CI 0.07–0.23. Both CIs are above 0.
+  - It fails the representativeness gate: matched against all treatment cells, the SMD is 0.406. So it is absolute-only, tier 3 (Highly Effective).
 
 ## Aggregation
 
