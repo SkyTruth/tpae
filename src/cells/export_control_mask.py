@@ -1,17 +1,21 @@
 """
-Build a global 1 km mask of the cells far enough from protected areas to be control
-cells, and save it as an Earth Engine asset (CONTROL_MASK_ASSET_ID), in two batch
-tasks: an export to GeoTIFFs in GCS (CONTROL_MASK_GCS_PREFIX), then an ingestion of
-those files into the asset.
+Build a global 1 km raster of each cell's distance from protected areas, for the control
+mask, and save it as an Earth Engine asset (CONTROL_MASK_ASSET_ID), in two batch tasks:
+an export to GeoTIFFs in GCS (CONTROL_MASK_GCS_PREFIX), then an ingestion of those files
+into the asset.
 
-On the covariate stack's 1 km grid (EE_CRS_METERS at CELL_SIZE_M), a cell is 1 if all of
-it is at least CONTROL_INNER_BUFFER_M from protected land, else 0. Protected land is
-every PA and OECM in all realms (except UNESCO-MAB Biosphere Reserve PAs), painted on a
-Web Mercator grid with their outlines, so PAs too small or thin to contain a pixel center
-are still painted. Distances are measured on that grid with a distance transform, where
-ground distance is pixel distance times cos(latitude), less the extents of the cell and
-of the pixels. Cells more than about 78° from the equator are 0 unless protected land is
-close by. Land is not masked.
+On the covariate stack's 1 km grid (EE_CRS_METERS at CELL_SIZE_M), each cell has two
+clearances (m) from all of the cell: to the nearest protected land (CLEARANCE_BAND), and
+to the nearest PA or OECM with at least LARGE_PA_LAND_KM2 of land (LARGE_CLEARANCE_BAND).
+load_control_mask turns them into the control mask: no protected land in the cell, and
+at least CONTROL_INNER_BUFFER_M from large PAs and OECMs.
+
+Protected land is every PA and OECM in all realms (except UNESCO-MAB Biosphere Reserve
+PAs), painted on a Web Mercator grid with their outlines, so PAs too small or thin to
+contain a pixel center are still painted. Distances are measured on that grid with a
+distance transform, where ground distance is pixel distance times cos(latitude), less the
+extents of the cell and of the pixels. Clearances stop at the transform's reach, which is
+under 10 km more than about 78° from the equator. Land is not masked.
 
 For control sampling to read in place of painting PAs and OECMs in every request, which
 is too slow where they are dense. Run once per WDPA release: the asset records the
@@ -51,9 +55,15 @@ from utils.variables import (
     MAB_DESIGNATION,
 )
 
-CONTROL_MASK_ASSET_ID = f"projects/{PROJECT}/assets/control_mask_1km"
-CONTROL_MASK_GCS_PREFIX = f"gs://{GCS_BUCKET}/control_mask/control_mask_1km"
+CONTROL_MASK_ASSET_ID = f"projects/{PROJECT}/assets/control_clearance_1km"
+CONTROL_MASK_GCS_PREFIX = f"gs://{GCS_BUCKET}/control_mask/control_clearance_1km"
+# Clearances (m): to the nearest protected land, and to the nearest large PA or OECM
+CLEARANCE_BAND = "clearance_m"
+LARGE_CLEARANCE_BAND = "large_clearance_m"
+# Band of build_control_mask
 CONTROL_MASK_BAND = "far_from_pas"
+# Smallest land area (km²) of the PAs and OECMs control cells keep a buffer from
+LARGE_PA_LAND_KM2 = 100
 # Grid that protected land is painted on and distances are measured on
 MERCATOR_CRS = "EPSG:3857"
 MERCATOR_SCALE_M = 1000
@@ -96,6 +106,16 @@ def cell_half_diagonal():
     return k.pow(2).add(k.pow(-2)).sqrt().multiply(CELL_SIZE_M / 2)
 
 
+def land_area_at_least(features, min_km2):
+    """Features with at least min_km2 of land (GIS_AREA − GIS_M_AREA) (server side)."""
+    return features.map(
+        lambda f: f.set(
+            "land_km2",
+            ee.Number(f.get("GIS_AREA")).subtract(ee.Number(f.get("GIS_M_AREA"))),
+        )
+    ).filter(ee.Filter.gte("land_km2", min_km2))
+
+
 def build_control_mask(features=None, buffer_m=CONTROL_INNER_BUFFER_M):
     """1 where all of a cell is at least buffer_m from protected land, else 0 (server
     side).
@@ -103,6 +123,34 @@ def build_control_mask(features=None, buffer_m=CONTROL_INNER_BUFFER_M):
     features: the polygons of protected land (default mask_features()).
     """
     features = mask_features() if features is None else features
+    far = clearance(features).gte(buffer_m + DISTANCE_TOLERANCE_M)
+    return far.unmask(0).toByte().rename(CONTROL_MASK_BAND)
+
+
+def build_clearances(features=None):
+    """CLEARANCE_BAND and LARGE_CLEARANCE_BAND of each cell, whole meters from 0, for
+    export (server side).
+
+    features: the polygons of protected land (default mask_features()).
+    """
+    features = mask_features() if features is None else features
+    large = land_area_at_least(features, LARGE_PA_LAND_KM2)
+    return (
+        ee.Image.cat(
+            [
+                clearance(features).rename(CLEARANCE_BAND),
+                clearance(large).rename(LARGE_CLEARANCE_BAND),
+            ]
+        )
+        .max(0)
+        .round()
+        .toUint16()
+    )
+
+
+def clearance(features):
+    """Ground distance (m) from all of each cell to the nearest protected land in
+    features, up to the distance transform's reach (server side)."""
     mercator = ee.Projection(MERCATOR_CRS).atScale(MERCATOR_SCALE_M)
     cos_lat = ee.Image.pixelLonLat().select("latitude").multiply(math.pi / 180).cos()
     # 1 in pixels with protected land: filled polygons, and outlines for small or thin ones
@@ -123,18 +171,22 @@ def build_control_mask(features=None, buffer_m=CONTROL_INNER_BUFFER_M):
     )
     # Less the cell's half-diagonal and two pixels' half-diagonals
     pixel_half_diagonal = cos_lat.multiply(MERCATOR_SCALE_M * math.sqrt(2) / 2)
-    min_distance = distance.subtract(cell_half_diagonal()).subtract(
+    return distance.subtract(cell_half_diagonal()).subtract(
         pixel_half_diagonal.multiply(2)
     )
-    far = min_distance.gte(buffer_m + DISTANCE_TOLERANCE_M)
-    return far.unmask(0).toByte().rename(CONTROL_MASK_BAND)
 
 
-def load_control_mask(asset_id=CONTROL_MASK_ASSET_ID):
-    """The exported mask, read on its own 1 km grid so each sample point reads the cell
-    it is in."""
-    mask = ee.Image(asset_id).select(CONTROL_MASK_BAND)
-    return mask.reproject(mask.projection())
+def load_control_mask(asset_id=CONTROL_MASK_ASSET_ID, buffer_m=CONTROL_INNER_BUFFER_M):
+    """1 where a cell has no protected land and is at least buffer_m from PAs and OECMs
+    with at least LARGE_PA_LAND_KM2 of land, else 0, from the exported clearances, read
+    on their own 1 km grid so each sample point reads the cell it is in."""
+    clearances = ee.Image(asset_id)
+    clearances = clearances.reproject(clearances.projection())
+    no_protected_land = clearances.select(CLEARANCE_BAND).gte(DISTANCE_TOLERANCE_M)
+    far_from_large = clearances.select(LARGE_CLEARANCE_BAND).gte(
+        buffer_m + DISTANCE_TOLERANCE_M
+    )
+    return no_protected_land.And(far_from_large).rename("control_land")
 
 
 def release_path(prefix):
@@ -151,8 +203,8 @@ def wdpa_update_times():
 
 
 def export_to_gcs(prefix=CONTROL_MASK_GCS_PREFIX, extent_m=GLOBAL_EXTENT_M):
-    """Start exporting the mask to GeoTIFFs at prefix, with the WDPA and WDOECM update
-    times at release_path(prefix); return the task ID.
+    """Start exporting the clearances to GeoTIFFs at prefix, with the WDPA and WDOECM
+    update times and LARGE_PA_LAND_KM2 at release_path(prefix); return the task ID.
 
     extent_m: [xmin, ymin, xmax, ymax] in EE_CRS_METERS.
     """
@@ -162,13 +214,13 @@ def export_to_gcs(prefix=CONTROL_MASK_GCS_PREFIX, extent_m=GLOBAL_EXTENT_M):
     if old_files:
         print(f"Removing {len(old_files)} file(s) from an earlier export")
         fs.rm(old_files)
-    release = wdpa_update_times()
+    release = {**wdpa_update_times(), "large_pa_land_km2": LARGE_PA_LAND_KM2}
     with fs.open(release_path(prefix), "w") as f:
         json.dump(release, f, indent=2)
 
     bucket, file_prefix = prefix.removeprefix("gs://").split("/", 1)
     task = ee.batch.Export.image.toCloudStorage(
-        image=build_control_mask(),
+        image=build_clearances(),
         description=Path(file_prefix).name,
         bucket=bucket,
         fileNamePrefix=file_prefix,
@@ -191,12 +243,15 @@ def export_to_gcs(prefix=CONTROL_MASK_GCS_PREFIX, extent_m=GLOBAL_EXTENT_M):
 
 
 def ingest_to_asset(prefix=CONTROL_MASK_GCS_PREFIX, asset_id=CONTROL_MASK_ASSET_ID):
-    """Start ingesting the exported GeoTIFFs at prefix into asset_id, with their WDPA and
-    WDOECM update times as properties; return the task ID."""
+    """Start ingesting the exported GeoTIFFs at prefix into asset_id, with their release
+    (WDPA and WDOECM update times, LARGE_PA_LAND_KM2) as properties; return the task
+    ID."""
     fs = gcsfs.GCSFileSystem()
     files = stack_gcs_files(fs, prefix)
     if not files:
-        raise FileNotFoundError(f"No exported mask at {prefix}; export it first")
+        raise FileNotFoundError(
+            f"No exported clearances at {prefix}; export them first"
+        )
     with fs.open(release_path(prefix)) as f:
         release = json.load(f)
     # The GeoTIFFs' CRS (EPSG:6933) can't be read by Earth Engine, so give it as WKT
@@ -204,15 +259,16 @@ def ingest_to_asset(prefix=CONTROL_MASK_GCS_PREFIX, asset_id=CONTROL_MASK_ASSET_
         "name": asset_id,
         "tilesets": [
             {
-                "id": "mask",
+                "id": "clearances",
                 "crs": EE_CRS_METERS,
                 "sources": [{"uris": [f"gs://{path}"]} for path in files],
             }
         ],
         "bands": [
-            {"id": CONTROL_MASK_BAND, "tilesetId": "mask", "tilesetBandIndex": 0}
+            {"id": band, "tilesetId": "clearances", "tilesetBandIndex": i}
+            for i, band in enumerate([CLEARANCE_BAND, LARGE_CLEARANCE_BAND])
         ],
-        # A coarser pixel is 1 only if every cell in it is
+        # A coarser pixel's clearance is the smallest of its cells'
         "pyramidingPolicy": "MIN",
         "properties": release,
     }
