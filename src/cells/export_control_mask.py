@@ -1,14 +1,16 @@
 """
 Build a global 1 km raster of each cell's distance from protected areas, for the control
-mask, and save it as an Earth Engine asset (CONTROL_MASK_ASSET_ID), in two batch tasks:
-an export to GeoTIFFs in GCS (CONTROL_MASK_GCS_PREFIX), then an ingestion of those files
-into the asset.
+mask, and save it as an Earth Engine asset (CONTROL_MASK_ASSET_ID), in three batch
+tasks: an export of the large PA and OECM parts to a table asset (LARGE_PARTS_ASSET_ID),
+an export of the raster to GeoTIFFs in GCS (CONTROL_MASK_GCS_PREFIX), then an ingestion
+of those files into the asset.
 
 On the covariate stack's 1 km grid (EE_CRS_METERS at CELL_SIZE_M), each cell has two
 clearances (m) from all of the cell: to the nearest protected land (CLEARANCE_BAND), and
-to the nearest PA or OECM with at least LARGE_PA_LAND_KM2 of land (LARGE_CLEARANCE_BAND).
-load_control_mask turns them into the control mask: no protected land in the cell, and
-at least CONTROL_INNER_BUFFER_M from large PAs and OECMs.
+to the nearest large PA or OECM part (LARGE_CLEARANCE_BAND). Large parts are polygon
+parts with at least LARGE_PA_LAND_KM2 of land, so a feature made of many small scattered
+parcels doesn't count as large. load_control_mask turns the clearances into the control
+mask: no protected land in the cell, and at least CONTROL_INNER_BUFFER_M from large parts.
 
 Protected land is every PA and OECM in all realms (except UNESCO-MAB Biosphere Reserve
 PAs), painted on a Web Mercator grid with their outlines, so PAs too small or thin to
@@ -21,8 +23,10 @@ For control sampling to read in place of painting PAs and OECMs in every request
 is too slow where they are dense. Run once per WDPA release: the asset records the
 WDPA and WDOECM update times it was built from.
 
-    export_control_mask.py            export, then ingest (waits for both)
-    export_control_mask.py --no-wait  start the export and exit
+    export_control_mask.py            export the large parts, then the clearances, then
+                                      ingest (waits for all three)
+    export_control_mask.py --no-wait  export the large parts, start the clearance export
+                                      and exit
     export_control_mask.py --ingest   ingest a finished export
 """
 
@@ -57,12 +61,14 @@ from utils.variables import (
 
 CONTROL_MASK_ASSET_ID = f"projects/{PROJECT}/assets/control_clearance_1km"
 CONTROL_MASK_GCS_PREFIX = f"gs://{GCS_BUCKET}/control_mask/control_clearance_1km"
+# Table of the large PA and OECM polygon parts
+LARGE_PARTS_ASSET_ID = f"projects/{PROJECT}/assets/large_pa_parts"
 # Clearances (m): to the nearest protected land, and to the nearest large PA or OECM
 CLEARANCE_BAND = "clearance_m"
 LARGE_CLEARANCE_BAND = "large_clearance_m"
 # Band of build_control_mask
 CONTROL_MASK_BAND = "far_from_pas"
-# Smallest land area (km²) of the PAs and OECMs control cells keep a buffer from
+# Smallest land area (km²) of the PA and OECM polygon parts control cells keep a buffer from
 LARGE_PA_LAND_KM2 = 100
 # Grid that protected land is painted on and distances are measured on
 MERCATOR_CRS = "EPSG:3857"
@@ -116,6 +122,39 @@ def land_area_at_least(features, min_km2):
     ).filter(ee.Filter.gte("land_km2", min_km2))
 
 
+def large_parts(features, min_km2):
+    """Polygon parts of features with at least min_km2 of land, taken as the part's area
+    times its feature's land share (server side)."""
+
+    def parts(f):
+        gis_area = ee.Number(f.get("GIS_AREA"))
+        land_share = gis_area.subtract(ee.Number(f.get("GIS_M_AREA"))).divide(gis_area)
+        return ee.FeatureCollection(
+            f.geometry()
+            .geometries()
+            .map(
+                lambda g: ee.Feature(
+                    ee.Geometry(g),
+                    {
+                        "SITE_ID": f.get("SITE_ID"),
+                        "land_km2": ee.Geometry(g)
+                        .area(1)
+                        .divide(1e6)
+                        .multiply(land_share),
+                    },
+                )
+            )
+        )
+
+    # A part has no more land than its feature, so only large features are split
+    return (
+        land_area_at_least(features, min_km2)
+        .map(parts)
+        .flatten()
+        .filter(ee.Filter.gte("land_km2", min_km2))
+    )
+
+
 def build_control_mask(features=None, buffer_m=CONTROL_INNER_BUFFER_M):
     """1 where all of a cell is at least buffer_m from protected land, else 0 (server
     side).
@@ -127,14 +166,16 @@ def build_control_mask(features=None, buffer_m=CONTROL_INNER_BUFFER_M):
     return far.unmask(0).toByte().rename(CONTROL_MASK_BAND)
 
 
-def build_clearances(features=None):
+def build_clearances(features=None, large=None):
     """CLEARANCE_BAND and LARGE_CLEARANCE_BAND of each cell, whole meters from 0, for
     export (server side).
 
     features: the polygons of protected land (default mask_features()).
+    large: the large parts (default the table at LARGE_PARTS_ASSET_ID).
     """
     features = mask_features() if features is None else features
-    large = land_area_at_least(features, LARGE_PA_LAND_KM2)
+    # Read from a saved table: splitting features on the fly is too slow to paint
+    large = ee.FeatureCollection(LARGE_PARTS_ASSET_ID) if large is None else large
     return (
         ee.Image.cat(
             [
@@ -177,9 +218,10 @@ def clearance(features):
 
 
 def load_control_mask(asset_id=CONTROL_MASK_ASSET_ID, buffer_m=CONTROL_INNER_BUFFER_M):
-    """1 where a cell has no protected land and is at least buffer_m from PAs and OECMs
-    with at least LARGE_PA_LAND_KM2 of land, else 0, from the exported clearances, read
-    on their own 1 km grid so each sample point reads the cell it is in."""
+    """1 where a cell has no protected land and is at least buffer_m from PA and OECM
+    polygon parts with at least LARGE_PA_LAND_KM2 of land, else 0, from the exported
+    clearances, read on their own 1 km grid so each sample point reads the cell it is
+    in."""
     clearances = ee.Image(asset_id)
     clearances = clearances.reproject(clearances.projection())
     no_protected_land = clearances.select(CLEARANCE_BAND).gte(DISTANCE_TOLERANCE_M)
@@ -200,6 +242,20 @@ def wdpa_update_times():
         "wdpa_update_time": ee.data.getAsset(PAS_ASSET_ID)["updateTime"],
         "wdoecm_update_time": ee.data.getAsset(OECMS_ASSET_ID)["updateTime"],
     }
+
+
+def export_large_parts(asset_id=LARGE_PARTS_ASSET_ID):
+    """Start exporting the large parts of mask_features() to the table asset_id,
+    replacing it; return the task ID."""
+    task = ee.batch.Export.table.toAsset(
+        collection=large_parts(mask_features(), LARGE_PA_LAND_KM2),
+        description=Path(asset_id).name,
+        assetId=asset_id,
+        overwrite=True,
+    )
+    task.start()
+    print(f"Started export task {task.id} to {asset_id}")
+    return task.id
 
 
 def export_to_gcs(prefix=CONTROL_MASK_GCS_PREFIX, extent_m=GLOBAL_EXTENT_M):
@@ -294,6 +350,7 @@ if __name__ == "__main__":
     ee.Initialize(project=PROJECT)
 
     if not args.ingest:
+        wait_for_task(export_large_parts(), "Large parts export")
         task_id = export_to_gcs()
         if args.no_wait:
             print(

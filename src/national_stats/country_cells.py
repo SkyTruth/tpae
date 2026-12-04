@@ -8,10 +8,13 @@ PAs are not clipped to the country.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import math
 
 import ee
+import geopandas as gpd
 import pandas as pd
 
+from cells.export_control_mask import MERCATOR_CRS, load_control_mask
 from cells.get_control_cells import calc_n_control_samples, points_to_cells
 from cells.get_treatment_cells import calc_n_treatment, land_mask
 from covariates.cell_features import (
@@ -28,15 +31,15 @@ from utils.retries import with_retries
 from utils.variables import (
     ANALYSIS_START_YR,
     CELL_SIZE_M,
-    CONTROL_INNER_BUFFER_M,
+    CONTROL_OUTER_BUFFER_M,
     CONTROL_SPACING_M,
+    COVARIATES,
     EE_CRS_METERS,
     EE_N_WORKERS,
-    HGFC_ASSET_ID,
     MAB_DESIGNATION,
     MAX_PIXELS,
+    MIN_LAND_FRACTION,
     MIN_TREATMENT_CELLS,
-    OECMS_ASSET_ID,
     PAS_ASSET_ID,
     RAND_SEED,
     SITE_REALMS,
@@ -53,6 +56,10 @@ INTERIOR_TILE_SCALE = 16
 SNAPSHOT_ASSET_ID = "WCMC/WDPA/201712/polygons"
 # MARINE codes of Terrestrial (0) and Coastal (1) PAs in the snapshot's older schema
 SNAPSHOT_REALMS = ["0", "1"]
+# Web Mercator pixel size (m) and reach (pixels) of the cross-border ring's distances;
+# the reach covers CONTROL_OUTER_BUFFER_M up to about 67° latitude
+RING_SCALE_M = 4000
+RING_NEIGHBORHOOD_PX = 128
 # WDPA attributes downloaded for the PA summary
 PA_COLUMNS = [
     "SITE_ID",
@@ -218,52 +225,74 @@ def sample_treatment_cells(country, country_geom, interior):
     return cells, n_interior
 
 
-def control_land_image(country_shape):
-    """1 on land at least CONTROL_INNER_BUFFER_M from any PA or OECM (except UNESCO-MAB
-    Biosphere Reserve PAs), masked elsewhere, as in get_control_cells.sample_points
-    (server side).
+def control_land_image():
+    """1 on the 1 km cells that can be control cells, masked elsewhere (server side):
+    no protected land and at least CONTROL_INNER_BUFFER_M from large PAs and OECMs
+    (export_control_mask.load_control_mask), mostly land, and with every covariate."""
+    stack = load_covariate_stack()
+    land = stack.select("land_frac").gte(MIN_LAND_FRACTION)
+    complete = stack.select(COVARIATES).mask().reduce(ee.Reducer.min())
+    cells = load_control_mask().And(land).And(complete)
+    # Read on the cells' own grid, so each sample point reads the cell it is in
+    return cells.reproject(stack.projection()).selfMask().rename("control_land")
 
-    country_shape: the country's shapely geometry (EPSG:4326); PAs and OECMs within
-    CONTROL_INNER_BUFFER_M of its bounds (bounds_region) are masked.
-    """
-    # Every PA and OECM in all realms, except UNESCO-MAB Biosphere Reserve PAs
-    mab_pas = ee.Filter.And(
-        ee.Filter.eq("DESIG_ENG", MAB_DESIGNATION), ee.Filter.eq("SITE_TYPE", "PA")
+
+def neighbour_mask(country_geom):
+    """1 within CONTROL_OUTER_BUFFER_M of the country but outside it, else 0 or masked
+    (server side). Distances come from a distance transform on a Web Mercator grid, as
+    in export_control_mask, so archipelagos don't need a vector buffer."""
+    mercator = ee.Projection(MERCATOR_CRS).atScale(RING_SCALE_M)
+    country = ee.FeatureCollection([ee.Feature(country_geom)])
+    painted = ee.Image(0).byte().paint(country, 1).paint(country, 1, 2)
+    cos_lat = ee.Image.pixelLonLat().select("latitude").multiply(math.pi / 180).cos()
+    # Ground distance (m) to the country, up to RING_NEIGHBORHOOD_PX pixels
+    distance = (
+        painted.reproject(mercator)
+        .fastDistanceTransform(RING_NEIGHBORHOOD_PX)
+        .sqrt()
+        .multiply(cos_lat.multiply(RING_SCALE_M))
+        .reproject(mercator)
     )
-    all_pas = (
-        ee.FeatureCollection(
-            [ee.FeatureCollection(PAS_ASSET_ID), ee.FeatureCollection(OECMS_ASSET_ID)]
+    outside = ee.Image(1).byte().paint(country, 0)
+    return distance.lte(CONTROL_OUTER_BUFFER_M).And(outside)
+
+
+def sample_controls(country, region, n_samples, mask=None):
+    """Up to n_samples control cells in region (control_land_image, within mask if
+    given): on the CONTROL_SPACING_M grid, or on the 1 km grid if that grid has fewer
+    than n_samples. Returns the cells and the grid spacing (m)."""
+    land = control_land_image()
+    if mask is not None:
+        land = land.updateMask(mask)
+    for spacing_m in (CONTROL_SPACING_M, CELL_SIZE_M):
+        points = sample_points_in(land, region, n_samples, spacing_m, country)
+        cells = with_retries(
+            points_to_cells, points, label=f"Control cells ({spacing_m} m grid)"
         )
-        .flatten()
-        .filter(mab_pas.Not())
-    )
-    nearby_pas = all_pas.filterBounds(
-        bounds_region(country_shape, CONTROL_INNER_BUFFER_M)
-    )
-    protected_img = (
-        ee.Image(0)
-        .byte()
-        .paint(nearby_pas, 1)
-        .rename("protected")
-        .unmask(0)
-        # Dilate protected areas so control cells are at least 10km from any PA
-        .focalMax(radius=CONTROL_INNER_BUFFER_M, kernelType="circle", units="meters")
-    )
-    land = ee.Image(HGFC_ASSET_ID).select("datamask").eq(1)
-    return protected_img.eq(0).selfMask().updateMask(land).rename("control_land")
+        if len(cells) >= n_samples:
+            break
+    return cells, spacing_m
 
 
 def sample_control_cells(country, country_geom, country_shape, n_treat):
-    """Control cells sampled anywhere in the country, calc_n_control_samples(n_treat)
-    of them, CONTROL_SPACING_M apart."""
-    points = sample_points_in(
-        control_land_image(country_shape),
-        country_geom,
-        calc_n_control_samples(n_treat),
-        CONTROL_SPACING_M,
+    """Control cells: calc_n_control_samples(n_treat) in the country, and as many in
+    neighbouring countries within CONTROL_OUTER_BUFFER_M of its border (the cross-border
+    fallback), each from sample_controls."""
+    n_samples = calc_n_control_samples(n_treat)
+    in_country, spacing_m = sample_controls(country, country_geom, n_samples)
+    print(f"In-country control cells: {len(in_country)} on the {spacing_m} m grid")
+    cross_border, spacing_m = sample_controls(
         country,
+        bounds_region(country_shape, CONTROL_OUTER_BUFFER_M),
+        n_samples,
+        neighbour_mask(country_geom),
     )
-    return with_retries(points_to_cells, points, label="Control cells")
+    print(f"Cross-border control cells: {len(cross_border)} on the {spacing_m} m grid")
+    cells = pd.concat([in_country, cross_border], ignore_index=True)
+    # Drop cells sampled on both sides of the border
+    return gpd.GeoDataFrame(cells, crs=in_country.crs).drop_duplicates(
+        subset="geometry"
+    )
 
 
 def extract_country_covariates(cells, n_workers=EE_N_WORKERS):
