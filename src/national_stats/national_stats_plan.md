@@ -43,8 +43,12 @@ As built in `country_cells.py` and `notebooks/national_stats.ipynb`:
 - **PA attributes on treatment cells (to add).** Before dissolving, tag each treatment cell with:
   - IUCN category: where PAs overlap, the strictest (Ia > Ib > II > III > IV > V > VI > not reported/assigned/applicable);
   - designation year: where PAs overlap, the earliest; "before 2018, unknown" on land dated only by the 2017 snapshot;
-  - PA size class: from the land area (GIS_AREA − GIS_M_AREA) of the largest intersecting PA, among the PAs listed under *Protected land*, so a small PA inside a larger one takes the larger size. Each WDPA feature counts on its own, not summed by SITE_ID, because a site's parcels are often disconnected. In Earth Engine, paint the areas with a max reducer (`reduceToImage`) and take the max over the cell. Class boundaries are an open item;
-  - parent country (PRNT_ISO3), so territory results can also be combined by sovereign country (e.g. Greenland with Denmark).
+  - PA size class: from the land of the largest intersecting PA polygon part, among the PAs listed under *Protected land*, so a small PA inside a larger one takes the larger size.
+    - Size is by polygon part, not summed by SITE_ID or by feature, because a site's parcels, and a feature's, are often disconnected. Sweden's "Strictly protected" feature has 53,658 km² of land in parcels spread across the country. The control mask's soft rule sizes the same way.
+    - A part's land is its area times its feature's land share (GIS_AREA − GIS_M_AREA over GIS_AREA).
+    - The parts are saved once per WDPA release as a table asset (`national_pa_parts`, from `country_cells.export_pa_parts`). Each cell takes the most land of a part over its 50 m pixels (`reduceToImage` with a max reducer).
+    - Cells record the land in km² (`largest_part_km2`). Class boundaries are an open item;
+  - parent country (PRNT_ISO3) of the country's own PAs, so territory results can also be combined by sovereign country (e.g. Greenland with Denmark).
 
   Matching ignores the tags. They are used only to break results down by group (see *Aggregation*).
 - **Control cells:** land anywhere in the country, with no 200 km limit, read from the control mask (below).
@@ -96,8 +100,10 @@ where A_c is the country's protected land (km²), f is one global sampling rate 
 - **Cross-border controls** keep the 4,000–10,000 range, since they're only a fallback. Only in-country controls lose the cap.
 - **CIs:** the finite population correction needs each country's sampling fraction (treatment cells used ÷ interior cells). `relative_uncertainty.py` gets it by inverting `calc_n_treatment`, so the national CI script must pass it directly (implementation step 7).
 
-**To test:**
-- The site run never matched more than 400 treatment cells per site. Large countries may get thousands, and the optimal solver stops at 2,000 nodes or 60 s, so check its run time and balance at that size (BRA).
+**Tested at full size on BRA** (target 5,073; first mask export). The site run never matched more than 400 treatment cells per site, so this checked the solver at national size.
+- 975 pieces. Treatment sampling took 230 s, controls 101 s (50,730 in the country and 10,000 across the border, both on the 3 km grid), covariates 15 s, and matching 9 s for both passes.
+- 5,028 of the first 5,073 cells matched; the top-up to 5,119 cells matched 5,074.
+- Match coverage was 99%, every covariate SMD ≤ 0.105, matched against all treatment cells SMD 0.017, and 1.6% of pairs cross-border.
 
 ## Control mask (to do)
 
@@ -231,7 +237,7 @@ For each country, during development:
 
 ## Open items
 
-1. **PA size class boundaries** (km² of land), and whether size is by feature, as planned, or by polygon part, as in the control mask. By feature, every parcel of Sweden's "Strictly protected" feature would be tagged with its 53,658 km².
+1. **PA size class boundaries** (km² of land of the largest polygon part).
 2. **Countries whose protected land is mostly missing from current WDPA.** Current WDPA has 109,000 km² of protected land in China, 1.2% of its land. The December 2017 WDPA had another 1.14M km² that no current PA covers, so a national result for China would describe a small part of its PAs. Russia (0.54M km²) and Morocco (0.11M km², 13 times its current protected land) have the same kind of gap (`status_yr_zero.ipynb`). Decide whether to flag these national results or leave them out of world figures.
 3. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
 
@@ -240,7 +246,7 @@ For each country, during development:
 1. Merge `data_analysis` into `national_stats`.
 2. Add land dated by the 2017 snapshot to `country_cells.national_pas` and `protected_land` (measured and decided in `status_yr_zero.ipynb`).
 3. Re-export the control mask with the 100 km² rule, sized by polygon part, and switch `country_cells` to read it. Add the 1 km control grid fallback and the cross-border control sample.
-4. Tag treatment cells with PA attributes.
+4. Tag treatment cells with PA attributes, with size from the `national_pa_parts` table.
 5. Replace `calc_n_treatment` in `country_cells` with the floor-plus-rate rule (m = 800, one cell per 500 km²), and lift the control cap for countries above the floor. Count and sample treatment cells by 100 km piece in `sample_treatment_cells`, with each piece's share of the sample proportional to its interior cells.
 6. Write a production run over all countries. It saves per country the cells, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums, and the unweighted mean loss difference.
 7. Write a script that adds CIs and tiers, like `cleaned_results.py`, and one for the aggregation.
