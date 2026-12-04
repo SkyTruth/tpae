@@ -89,11 +89,15 @@ where A_c is the country's protected land (km²), f is one global sampling rate 
 
 **Groups:** world IUCN and size-class scores get roughly f × (group area) cells, mostly from large countries. Small groups in floor countries may fail the 15-cell minimum, but they hold little protected land. National results by group aren't reported, so there are no per-country group floors.
 
-**To test:**
-- The floor is on matched cells, but cells are sampled before matching, and coverage varies (43% in the CRI test). Pad the floor by the expected coverage, or top up the sample after matching.
-- The site run never matched more than 400 treatment cells per site. Large countries may get thousands, and the optimal solver stops at 2,000 nodes or 60 s, so check its run time and balance at that size (BRA).
+**Implementation (`country_cells`):**
+- **A_c** is counted as land cells whose centers are protected, as in `status_yr_zero.ipynb`, so the totals above hold. The target is capped at the country's interior cells.
+- **The floor and the rate are in matched cells.** Twice the target is drawn, in random order, so any first n cells are a random sample. Matching uses the first n_c. If fewer than n_c match, it matches once more with the first n_c ÷ (first match coverage) cells, up to all those drawn (`match_country_cells`).
+- **Cells are counted and sampled by 100 km piece,** each piece's share in proportion to its interior cells, so large countries don't time out.
+- **Cross-border controls** keep the 4,000–10,000 range, since they're only a fallback. Only in-country controls lose the cap.
+- **CIs:** the finite population correction needs each country's sampling fraction (treatment cells used ÷ interior cells). `relative_uncertainty.py` gets it by inverting `calc_n_treatment`, so the national CI script must pass it directly (implementation step 7).
 
-The code change is the `calc_n_treatment` call in `country_cells.sample_treatment_cells`. The aggregation is unchanged.
+**To test:**
+- The site run never matched more than 400 treatment cells per site. Large countries may get thousands, and the optimal solver stops at 2,000 nodes or 60 s, so check its run time and balance at that size (BRA).
 
 ## Control mask (to do)
 
