@@ -122,9 +122,10 @@ def land_area_at_least(features, min_km2):
     ).filter(ee.Filter.gte("land_km2", min_km2))
 
 
-def large_parts(features, min_km2):
+def polygon_parts(features, min_km2=0):
     """Polygon parts of features with at least min_km2 of land, taken as the part's area
-    times its feature's land share (server side)."""
+    times its feature's land share; features with no GIS_AREA are left out (server
+    side)."""
 
     def parts(f):
         gis_area = ee.Number(f.get("GIS_AREA"))
@@ -146,9 +147,9 @@ def large_parts(features, min_km2):
             )
         )
 
-    # A part has no more land than its feature, so only large features are split
+    # A part has no more land than its feature, so only features that big are split
     return (
-        land_area_at_least(features, min_km2)
+        land_area_at_least(features.filter(ee.Filter.gt("GIS_AREA", 0)), min_km2)
         .map(parts)
         .flatten()
         .filter(ee.Filter.gte("land_km2", min_km2))
@@ -248,7 +249,7 @@ def export_large_parts(asset_id=LARGE_PARTS_ASSET_ID):
     """Start exporting the large parts of mask_features() to the table asset_id,
     replacing it; return the task ID."""
     task = ee.batch.Export.table.toAsset(
-        collection=large_parts(mask_features(), LARGE_PA_LAND_KM2),
+        collection=polygon_parts(mask_features(), LARGE_PA_LAND_KM2),
         description=Path(asset_id).name,
         assetId=asset_id,
         overwrite=True,

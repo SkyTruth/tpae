@@ -14,8 +14,9 @@ import ee
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+from shapely.geometry import mapping
 
-from cells.export_control_mask import MERCATOR_CRS, load_control_mask
+from cells.export_control_mask import MERCATOR_CRS, load_control_mask, polygon_parts
 from cells.get_control_cells import calc_n_control_samples, points_to_cells
 from cells.get_treatment_cells import land_mask
 from covariates.cell_features import (
@@ -38,11 +39,13 @@ from utils.variables import (
     COVARIATES,
     EE_CRS_METERS,
     EE_N_WORKERS,
+    GPD_CRS_METERS,
     MAB_DESIGNATION,
     MAX_PIXELS,
     MIN_LAND_FRACTION,
     MIN_TREATMENT_CELLS,
     PAS_ASSET_ID,
+    PROJECT,
     RAND_SEED,
     SITE_REALMS,
 )
@@ -70,14 +73,23 @@ KM2_PER_TREATMENT_CELL = 500
 TREATMENT_OVERSAMPLE = 2
 # Earth Engine requests in flight at once when counting and sampling pieces
 N_PIECE_WORKERS = 20
+# Table of the polygon parts of national_pa_features, with their land (km²)
+PA_PARTS_ASSET_ID = f"projects/{PROJECT}/assets/national_pa_parts"
+# IUCN categories, strictest first; every other value ranks after them as IUCN_OTHER
+IUCN_ORDER = ["Ia", "Ib", "II", "III", "IV", "V", "VI"]
+IUCN_OTHER = "Not reported/assigned/applicable"
+# Treatment cells per tagging request, to keep uploads under Earth Engine's 10 MB limit
+TAG_BATCH_SIZE = 2000
 # WDPA attributes downloaded for the PA summary
 PA_COLUMNS = [
     "SITE_ID",
     "NAME",
     "ISO3",
+    "PRNT_ISO3",
     "REALM",
     "STATUS",
     "STATUS_YR",
+    "IUCN_CAT",
     "DESIG_ENG",
     "GIS_AREA",
 ]
@@ -108,6 +120,16 @@ def pa_filters(fc):
     )
 
 
+def national_pa_features():
+    """Every current WDPA PA the national run uses, in any country: SITE_REALMS, and
+    pa_filters (server side)."""
+    return pa_filters(
+        ee.FeatureCollection(PAS_ASSET_ID).filter(
+            ee.Filter.inList("REALM", SITE_REALMS)
+        )
+    )
+
+
 def national_pas(country_geom):
     """PAs that intersect the country, not clipped to it, as in wdpa_features but by
     designation year (server side):
@@ -115,11 +137,7 @@ def national_pas(country_geom):
     - "redated": undated (STATUS_YR 0) or designated from ANALYSIS_START_YR;
     - "snapshot": PAs in the December 2017 WDPA, which dates re-dated PAs' land.
     """
-    current = pa_filters(
-        ee.FeatureCollection(PAS_ASSET_ID).filter(
-            ee.Filter.inList("REALM", SITE_REALMS)
-        )
-    ).filterBounds(country_geom)
+    current = national_pa_features().filterBounds(country_geom)
     snapshot = pa_filters(
         ee.FeatureCollection(SNAPSHOT_ASSET_ID).filter(
             ee.Filter.inList("MARINE", SNAPSHOT_REALMS)
@@ -137,6 +155,20 @@ def national_pas(country_geom):
         ),
         "snapshot": snapshot,
     }
+
+
+def export_pa_parts(asset_id=PA_PARTS_ASSET_ID):
+    """Start exporting the polygon parts of national_pa_features, with their land, to
+    the table asset_id, replacing it; return the task ID. Run once per WDPA release."""
+    task = ee.batch.Export.table.toAsset(
+        collection=polygon_parts(national_pa_features()),
+        description=asset_id.rsplit("/", 1)[-1],
+        assetId=asset_id,
+        overwrite=True,
+    )
+    task.start()
+    print(f"Started export task {task.id} to {asset_id}")
+    return task.id
 
 
 def pa_table(pas):
@@ -309,6 +341,80 @@ def sample_treatment_cells(country, country_shape, protected, interior):
         f"a target of {counts['n_target']}"
     )
     return cells, counts
+
+
+def parent_iso3(pa_attrs, country):
+    """The country's parent country, for combining territories: the most common
+    PRNT_ISO3 of its own PAs (pa_table rows with ISO3 country), else the country."""
+    own = pa_attrs.loc[pa_attrs["ISO3"] == country, "PRNT_ISO3"].dropna()
+    return own.mode().iloc[0] if not own.empty else country
+
+
+def tag_treatment_cells(cells, pas):
+    """cells with tags from the PAs that cover them (national_pas), read at
+    INTERIOR_SCALE_M, in batches of TAG_BATCH_SIZE:
+    - iucn_cat: the strictest IUCN category of dated and re-dated PAs (IUCN_ORDER, else
+      IUCN_OTHER);
+    - designation_year: the earliest STATUS_YR of dated PAs, or NaN on land dated only
+      by the December 2017 WDPA;
+    - largest_part_km2: the most land of a PA polygon part (PA_PARTS_ASSET_ID).
+    """
+    ranks = {cat: rank for rank, cat in enumerate(IUCN_ORDER, start=1)}
+    other_rank = len(IUCN_ORDER) + 1
+    iucn = (
+        pas["dated"]
+        .merge(pas["redated"])
+        .map(
+            lambda f: f.set(
+                "iucn_rank", ee.Dictionary(ranks).get(f.get("IUCN_CAT"), other_rank)
+            )
+        )
+        .reduceToImage(["iucn_rank"], ee.Reducer.min())
+    )
+    year = pas["dated"].reduceToImage(["STATUS_YR"], ee.Reducer.min())
+    size = ee.FeatureCollection(PA_PARTS_ASSET_ID).reduceToImage(
+        ["land_km2"], ee.Reducer.max()
+    )
+    image = ee.Image.cat(
+        [iucn.rename("iucn_rank"), year.rename("year"), size.rename("size")]
+    )
+
+    def tag_batch(batch):
+        # Cells in the grid's own coordinates, so 50 m pixels tile them exactly
+        fc = ee.FeatureCollection(
+            [
+                ee.Feature(
+                    ee.Geometry(mapping(geom), EE_CRS_METERS, False), {"row": row}
+                )
+                for row, geom in batch.geometry.items()
+            ]
+        )
+        tagged = image.reduceRegions(
+            collection=fc,
+            reducer=ee.Reducer.minMax(),
+            crs=EE_CRS_METERS,
+            scale=INTERIOR_SCALE_M,
+        ).select(["row", "iucn_rank_min", "year_min", "size_max"], None, False)
+        return ee.data.computeFeatures(
+            {"expression": tagged, "fileFormat": "PANDAS_DATAFRAME"}
+        )
+
+    cells_m = cells.to_crs(GPD_CRS_METERS).reset_index(drop=True)
+    batches = [
+        cells_m.iloc[i : i + TAG_BATCH_SIZE]
+        for i in range(0, len(cells_m), TAG_BATCH_SIZE)
+    ]
+    tags = (
+        pd.concat(map_requests(tag_batch, batches, "Tag batch"))
+        .set_index("row")
+        .reindex(range(len(cells)), columns=["iucn_rank_min", "year_min", "size_max"])
+    )
+    labels = {rank: cat for cat, rank in ranks.items()}
+    return cells.assign(
+        iucn_cat=[labels.get(rank, IUCN_OTHER) for rank in tags["iucn_rank_min"]],
+        designation_year=tags["year_min"].to_numpy(),
+        largest_part_km2=tags["size_max"].to_numpy(),
+    )
 
 
 def control_land_image():
