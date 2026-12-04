@@ -96,9 +96,9 @@ def cell_half_diagonal():
     return k.pow(2).add(k.pow(-2)).sqrt().multiply(CELL_SIZE_M / 2)
 
 
-def build_control_mask(features=None):
-    """1 where all of a cell is at least CONTROL_INNER_BUFFER_M from protected land, else
-    0 (server side).
+def build_control_mask(features=None, buffer_m=CONTROL_INNER_BUFFER_M):
+    """1 where all of a cell is at least buffer_m from protected land, else 0 (server
+    side).
 
     features: the polygons of protected land (default mask_features()).
     """
@@ -126,7 +126,7 @@ def build_control_mask(features=None):
     min_distance = distance.subtract(cell_half_diagonal()).subtract(
         pixel_half_diagonal.multiply(2)
     )
-    far = min_distance.gte(CONTROL_INNER_BUFFER_M + DISTANCE_TOLERANCE_M)
+    far = min_distance.gte(buffer_m + DISTANCE_TOLERANCE_M)
     return far.unmask(0).toByte().rename(CONTROL_MASK_BAND)
 
 
