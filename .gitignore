@@ -218,3 +218,4 @@ models/*
 results/*
 src/national_stats/status_yr_zero_counts.csv
 src/national_stats/control_mask_threshold_counts.csv
+src/national_stats/control_land_by_country_counts.csv

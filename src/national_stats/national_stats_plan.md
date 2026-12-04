@@ -130,6 +130,11 @@ where A_c is the country's protected land (km²), f is one global sampling rate 
   - Its "§3 protected habitats" are 392 features, one per municipality, covering every lake, bog, stream, heath and meadow. They put protected land in almost every 1 km cell, so only 15 of Denmark's 42,302 land cells pass the hard rule.
   - Allowing a small protected share in control cells would loosen the rule in every country and still fail many Danish cells. So Denmark's controls come mostly from northern Germany.
   - No §3 part reaches 100 km², so §3 habitats don't trigger the soft rule.
+  - Tested with sampling and matching only (mask sized by part):
+    - Only 1,208 of Denmark's 6,887 protected land cells are interior, so all of them were drawn.
+    - It has 12 in-country controls and 8,000 cross-border: Sweden 3,962, Norway 2,108, Germany 1,454 and Poland 408.
+    - After the top-up, 402 of 978 cells matched (41%). 86% of pairs are cross-border, and every covariate SMD ≤ 0.186.
+    - It fails the representativeness gate (matched against all treatment cells SMD 0.474), so it would be absolute-only.
 - **Duplicate features.** The Earth Engine WDPA holds Danish and Swedish features 2–6 times with the same SITE_ID. Painting is unaffected, but sums of GIS_AREA over features are inflated there.
 
 **Build:**
@@ -165,7 +170,10 @@ Everything below is as in `data_analysis_plan.md`:
 
 For each country, during development:
 
-- **Control land:** its share of land eligible as control under the new mask, and whether the 3 km or 1 km grid can supply the requested controls (`control_land_by_country.ipynb`, every country). Read from the first export (sized by feature), eligible land was 16.3% in GBR, 13.1% in FIN, 0.4% in SWE and 6 cells in DNK (see *Control mask*).
+- **Control land:** its share of land eligible as control under the new mask, and whether the 3 km or 1 km grid can supply the requested controls (`control_land_by_country.ipynb`, every country, mask sized by part).
+  - The 3 km grid is enough in 90 countries, which hold 94% of the world's protected land. 53 countries (5%) need the 1 km grid.
+  - 49 countries (0.8%) fall short even on the 1 km grid, mostly small islands and microstates. Among larger ones, the share of the 8,000 requested they can supply is BEL 69%, CHE 59%, BTN 47%, HRV 36%, SVK 34%, SVN 6% and DNK 0.1%.
+  - Eligible land is 18.0% in GBR, 16.5% in FIN and 24.7% in SWE (0.4% when sized by feature).
 - **Control grid:** compare CRI's match coverage, balance and CI widths on the 3 km and 1 km grids.
 - **Matching:** match coverage, representativeness and balance.
 - **Cross-border use:** which countries use the cross-border fallback, and for what share of pairs. Countries that still fail the gate get absolute results only.
@@ -243,6 +251,7 @@ For each country, during development:
 1. **PA size class boundaries** (km² of land of the largest polygon part).
 2. **Countries whose protected land is mostly missing from current WDPA.** Current WDPA has 109,000 km² of protected land in China, 1.2% of its land. The December 2017 WDPA had another 1.14M km² that no current PA covers, so a national result for China would describe a small part of its PAs. Russia (0.54M km²) and Morocco (0.11M km², 13 times its current protected land) have the same kind of gap (`status_yr_zero.ipynb`). Decide whether to flag these national results or leave them out of world figures.
 3. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
+4. **The representativeness gate for national results,** decided in post-processing. CRI (SMD 0.406) and DNK (0.474) fail it and would be absolute-only; BRA passes (0.017). Processing saves the diagnostics and relative CIs of every country, so the gate can be applied later.
 
 ## Implementation order
 
