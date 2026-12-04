@@ -47,7 +47,10 @@ As built in `country_cells.py` and `notebooks/national_stats.ipynb`:
   - parent country (PRNT_ISO3), so territory results can also be combined by sovereign country (e.g. Greenland with Denmark).
 
   Matching ignores the tags. They are used only to break results down by group (see *Aggregation*).
-- **Control cells:** land anywhere in the country, on the 3 km grid, with no 200 km limit, read from the control mask (below).
+- **Control cells:** land anywhere in the country, with no 200 km limit, read from the control mask (below).
+  - They are sampled on the 3 km grid, or on the 1 km grid where the 3 km grid can't supply the controls requested (`calc_n_control_samples`).
+  - Small countries need the finer grid. On the 3 km grid, all of Costa Rica's land gives only about 5,700 points, against 8,000 requested at the floor.
+  - Denser controls don't overstate precision, because the SE sums control cells within 10 km blocks, as it does treatment cells. Clustered matched controls widen the CI instead.
 - **Cross-border fallback (to add).** A cross-border result with a warning flag is better than no result.
   - A second control sample is drawn from land in neighbouring countries within 200 km of the border, as at site level. It is added to the in-country sample, so in-country control density doesn't drop.
   - The matching waterfall uses it only for treatment cells with no in-caliper control of the same biome in their own country, through the ecoregion and biome pools, which ignore country.
@@ -107,7 +110,10 @@ The code change is the `calc_n_treatment` call in `country_cells.sample_treatmen
 
 **New rule:**
 - **Hard:** no control cell contains any protected land. This applies to every PA and OECM in all realms, except UNESCO-MAB Biosphere Reserve PAs.
-- **Soft:** control cells are at least 10 km from PAs above a size threshold. Smaller PAs only need to be outside the cell. Size is each feature's land area (GIS_AREA − GIS_M_AREA), as for the size class tag, so "large PA" means the same thing in both places.
+- **Soft:** control cells are at least 10 km from PAs and OECMs with at least 100 km² of land. Smaller ones only need to be outside the cell. Size is each feature's land area (GIS_AREA − GIS_M_AREA), as for the size class tag, so "large PA" means the same thing in both places.
+  - The threshold was chosen in `control_mask_threshold.ipynb`.
+  - Features of at least 100 km² hold 94% of the world's PA and OECM land, so most protected land keeps its buffer. Where PAs are small, much less does: 10% in Belgium, 26% in Switzerland and 42% in Germany.
+  - 100 km² leaves 11–24% of land eligible as control in the European countries measured, Costa Rica and Japan. A 10 km² threshold would leave 3–15%.
 
 **Build:**
 - Re-run `src/cells/export_control_mask.py` with the size rule. It makes a global 1 km mask on the covariate grid, with distances from a distance transform on a Web Mercator grid.
@@ -142,7 +148,8 @@ Everything below is as in `data_analysis_plan.md`:
 
 For each country, during development:
 
-- **Control land:** its share of land eligible as control under the new mask.
+- **Control land:** its share of land eligible as control under the new mask. GBR, DNK, FIN and SWE exceed Earth Engine's interactive limits, so only the global export can measure them.
+- **Control grid:** compare CRI's match coverage, balance and CI widths on the 3 km and 1 km grids.
 - **Matching:** match coverage, representativeness and balance.
 - **Cross-border use:** which countries use the cross-border fallback, and for what share of pairs. Countries that still fail the gate get absolute results only.
 - **Run time:**
@@ -210,16 +217,15 @@ For each country, during development:
 
 ## Open items
 
-1. **The size threshold for the 10 km rule.** To choose it, export distance bands per PA size class and compare each country's eligible control land.
-2. **PA size class boundaries** (km² of land).
-3. **Countries whose protected land is mostly missing from current WDPA.** Current WDPA has 109,000 km² of protected land in China, 1.2% of its land. The December 2017 WDPA had another 1.14M km² that no current PA covers, so a national result for China would describe a small part of its PAs. Russia (0.54M km²) and Morocco (0.11M km², 13 times its current protected land) have the same kind of gap (`status_yr_zero.ipynb`). Decide whether to flag these national results or leave them out of world figures.
-4. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
+1. **PA size class boundaries** (km² of land).
+2. **Countries whose protected land is mostly missing from current WDPA.** Current WDPA has 109,000 km² of protected land in China, 1.2% of its land. The December 2017 WDPA had another 1.14M km² that no current PA covers, so a national result for China would describe a small part of its PAs. Russia (0.54M km²) and Morocco (0.11M km², 13 times its current protected land) have the same kind of gap (`status_yr_zero.ipynb`). Decide whether to flag these national results or leave them out of world figures.
+3. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
 
 ## Implementation order
 
 1. Merge `data_analysis` into `national_stats`.
 2. Add land dated by the 2017 snapshot to `country_cells.national_pas` and `protected_land` (measured and decided in `status_yr_zero.ipynb`).
-3. Choose the size threshold, re-export the control mask, and switch `country_cells` to read it. Add the cross-border control sample.
+3. Re-export the control mask with the 100 km² rule, and switch `country_cells` to read it. Add the 1 km control grid fallback and the cross-border control sample.
 4. Tag treatment cells with PA attributes.
 5. Replace `calc_n_treatment` in `country_cells` with the floor-plus-rate rule (m = 800, one cell per 500 km²), and lift the control cap for countries above the floor. Count and sample treatment cells by 100 km piece in `sample_treatment_cells`, with each piece's share of the sample proportional to its interior cells.
 6. Write a production run over all countries. It saves per country the cells, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums, and the unweighted mean loss difference.
