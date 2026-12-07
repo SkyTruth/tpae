@@ -263,6 +263,6 @@ For each country, during development:
 3. Re-export the control mask with the 100 km² rule, sized by polygon part, and switch `country_cells` to read it. Add the 1 km control grid fallback and the cross-border control sample.
 4. Tag treatment cells with PA attributes, with size from the `national_pa_parts` table.
 5. Replace `calc_n_treatment` in `country_cells` with the floor-plus-rate rule (m = 800, one cell per 500 km²), and lift the control cap for countries above the floor. Count and sample treatment cells by 100 km piece in `sample_treatment_cells`, with each piece's share of the sample proportional to its interior cells.
-6. Write a production run over all countries. It saves per country the cells, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums, and the unweighted mean loss difference.
+6. Write a production run over all countries. It saves per country the cells with their tags, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums (national and per tag code), and the `country_summary` rows (country and country × group), which include the unweighted mean loss difference for avoided loss.
 7. Write a script that adds CIs and tiers, like `cleaned_results.py`, and one for the aggregation.
 8. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA).
