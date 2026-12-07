@@ -189,6 +189,7 @@ For each country, during development:
 - **CRI with step 5** (target 800, top-up, first mask export): 798 matched of 979 cells used, and the sampling fraction is 0.090.
   - Relative condition is 0.047, 90% CI 0.027–0.067. Relative loss is 0.15 percentage points per year, CI 0.07–0.23. Both CIs are above 0.
   - It fails the representativeness gate: matched against all treatment cells, the SMD is 0.406. So it is absolute-only, tier 3 (Highly Effective).
+- **Regression adjustment** (CRI, DNK, DEU, BRA): no covariate comes near the fix's threshold. The lowest SD ratio (matched controls over all matched cells) is 0.79 (DNK, ag_suitability), against under 0.003 at the site run's impossible-score sites. So the fix leaves every adjusted difference unchanged. The adjustment lowers relative condition by 0.7–2.2 SE in all four countries, and moves relative loss by under 0.5 SE.
 
 ## Aggregation
 
@@ -270,5 +271,5 @@ Processing saves what these need, so they are decided after the run:
 5. Replace `calc_n_treatment` in `country_cells` with the floor-plus-rate rule (m = 800, one cell per 500 km²), and lift the control cap for countries above the floor. Count and sample treatment cells by 100 km piece in `sample_treatment_cells`, with each piece's share of the sample proportional to its interior cells.
 6. Write a production run over all countries. It saves per country the cells with their tags, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums (national and per tag code), and the `country_summary` rows (country and country × group), which include the unweighted mean loss difference for avoided loss.
 7. Write a script that adds CIs and tiers, like `cleaned_results.py`, and one for the aggregation.
-8. Fix the regression adjustment, shared with the site-level run (`data_analysis_plan.md`, open item 1), and check it on the test countries. Until it's fixed, the impossible-score guard stays.
+8. Fix the regression adjustment, shared with the site-level run (`data_analysis_plan.md`, open item 1), and check it on the test countries. Done: a covariate gets no slope if its SD among the matched controls is under 1% of its SD among all matched cells (`REG_ADJ_MIN_SD_RATIO`, `relative_scores.slope_covariates`). The impossible-score check stays in the gate.
 9. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA).

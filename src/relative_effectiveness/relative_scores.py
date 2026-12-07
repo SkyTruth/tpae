@@ -7,7 +7,11 @@ import numpy as np
 import pandas as pd
 
 from matching.diagnostics import calc_match_weights
-from utils.variables import COVARIATES, REG_ADJ_MIN_CONTROLS_PER_COVARIATE
+from utils.variables import (
+    COVARIATES,
+    REG_ADJ_MIN_CONTROLS_PER_COVARIATE,
+    REG_ADJ_MIN_SD_RATIO,
+)
 
 SCORE_COLS = ["extent_score", "intactness_score", "condition_score", "loss_score"]
 DIFF_COLS = [f"{col}_diff" for col in SCORE_COLS]
@@ -66,15 +70,29 @@ def build_match_df_with_score_diffs(scored, match_table: pd.DataFrame) -> pd.Dat
     return match_df
 
 
-def _fit_control_outcome_slopes(X_control, y_control, weights):
+def slope_covariates(match_df, covs, min_sd_ratio=REG_ADJ_MIN_SD_RATIO):
+    """Whether each covariate (column of covs, indexed by cell_ID) may get a slope: its
+    SD among the matched controls is at least min_sd_ratio of its SD among all matched
+    cells, or it varies among none of them. Below that, the controls barely vary where
+    the treatment cells do, so the slope would be extrapolated."""
+    control_ids = match_df["control_cell_id"].unique()
+    all_ids = np.union1d(match_df["treat_cell_id"].unique(), control_ids)
+    ratios = covs.loc[control_ids].std() / covs.loc[all_ids].std()
+    return (ratios.fillna(1.0) >= min_sd_ratio).to_numpy()
+
+
+def _fit_control_outcome_slopes(X_control, y_control, weights, allowed=None):
     """Weighted least-squares slopes of an outcome on covariates, over matched controls.
 
     Returns one slope per covariate (0 for covariates with no variation among the
-    controls), or None if the outcome itself doesn't vary.
+    controls, or not allowed one by the boolean mask allowed, e.g. slope_covariates),
+    or None if the outcome itself doesn't vary.
     """
     if np.ptp(y_control) == 0:
         return None
     varies = np.ptp(X_control, axis=0) > 0
+    if allowed is not None:
+        varies &= allowed
     design = np.column_stack([np.ones(len(X_control)), X_control[:, varies]])
     sqrt_w = np.sqrt(weights)[:, None]
     coefs, *_ = np.linalg.lstsq(design * sqrt_w, y_control * sqrt_w[:, 0], rcond=None)
@@ -99,8 +117,9 @@ def regression_adjust_score_diffs(
 
     cell_covariates: one row per cell with cell_ID and the covariate columns (e.g. the
     matched cells). With fewer than min_controls_per_covariate matched controls per
-    covariate, no model is fit and diff_adj equals diff. Whether the adjustment was
-    applied is stored in match_df.attrs["regression_adjusted"].
+    covariate, no model is fit and diff_adj equals diff. Covariates that barely vary
+    among the matched controls get no slope (slope_covariates). Whether the adjustment
+    was applied is stored in match_df.attrs["regression_adjusted"].
     """
     match_df = match_df.copy()
     covs = cell_covariates.drop_duplicates("cell_ID").set_index("cell_ID")[covariates]
@@ -114,6 +133,7 @@ def regression_adjust_score_diffs(
     control_weights = pair_match_weights.groupby(level=0).sum()
     n_controls = len(control_weights)
     adjusted = n_controls >= min_controls_per_covariate * len(covariates)
+    allowed = slope_covariates(match_df, covs)
 
     for col in SCORE_COLS:
         diff = match_df[f"{col}_diff"].to_numpy(dtype=float)
@@ -130,6 +150,7 @@ def regression_adjust_score_diffs(
             covs.loc[controls.index].to_numpy(dtype=float),
             controls.to_numpy(dtype=float),
             control_weights.loc[controls.index].to_numpy(),
+            allowed,
         )
         correction = 0.0 if slopes is None else (X_treat - X_control) @ slopes
         match_df[f"{col}_diff_adj"] = diff - correction

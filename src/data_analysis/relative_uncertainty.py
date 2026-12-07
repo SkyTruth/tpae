@@ -25,7 +25,10 @@ from scipy.stats import t as student_t
 
 from cells.get_treatment_cells import calc_n_treatment
 from matching.diagnostics import calc_match_weights
-from relative_effectiveness.relative_scores import _fit_control_outcome_slopes
+from relative_effectiveness.relative_scores import (
+    _fit_control_outcome_slopes,
+    slope_covariates,
+)
 from utils.variables import (
     COVARIATES,
     GCS_BUCKET,
@@ -114,6 +117,7 @@ def control_slopes(pairs, cells, score):
         cells.loc[controls.index, COVARIATES].to_numpy(dtype=float),
         controls.to_numpy(dtype=float),
         control_weights.loc[controls.index].to_numpy(),
+        slope_covariates(pairs, cells[COVARIATES]),
     )
     return np.zeros(len(COVARIATES)) if slopes is None else slopes
 

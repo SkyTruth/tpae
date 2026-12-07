@@ -604,6 +604,9 @@ CONTROL_SAMPLES_PER_TREAT = 10  # target number of control cells per treatment c
 REG_ADJ_MIN_CONTROLS_PER_COVARIATE = 10
 # A regression model is fitted on a site's matched control cells only if there are at least this many per covariate;
 # otherwise the site's scores are left unadjusted.
+# A covariate gets a slope only if its SD among the matched controls is at least this share of its SD among all
+# matched cells; below it the slope is extrapolated (data_analysis_plan.md, open item 1)
+REG_ADJ_MIN_SD_RATIO = 0.01
 
 # ------------------------------------------------------------------------------------------------
 # FILE PATHS
