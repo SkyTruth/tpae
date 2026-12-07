@@ -20,7 +20,7 @@ from absolute_effectiveness.absolute_effectiveness import (
 from absolute_effectiveness.data_processor import DataProcessor
 from absolute_effectiveness.habitat_condition import HabitatConditionAnalyzer
 from absolute_effectiveness.habitat_loss import HabitatLossAnalyzer
-from national_stats.country_cells import map_requests, tag_images
+from national_stats.country_cells import map_pieces, tag_images
 from sites.site_selector import bounds_region, site_chunks
 from utils.retries import with_retries
 from utils.variables import (
@@ -312,8 +312,9 @@ def intactness_sums_by_group(intactness, group_image, region):
 def tag_sums(start_yr, country_shape, protected, tag_code, n_workers=MAX_EE_REQUESTS):
     """SUM_COLUMNS of the country's protected pixels per tag code (tag_code_image),
     with the decoded tags (decode_tag_codes): one row per code with land. Same rasters
-    and pieces as analyze_country, two requests per piece, n_workers at a time.
-    aggregate.pool_absolute of any set of rows gives those rows' absolute scores."""
+    and pieces as analyze_country, two requests per piece, n_workers at a time; a piece
+    too heavy to finish is split (map_pieces). aggregate.pool_absolute of any set of
+    rows gives those rows' absolute scores."""
     pieces = site_chunks(country_shape)
     inputs_region = bounds_region(country_shape, KERNEL_RADIUS_M)
     rasters = country_rasters(inputs_region, start_yr)
@@ -328,7 +329,7 @@ def tag_sums(start_yr, country_shape, protected, tag_code, n_workers=MAX_EE_REQU
         )
 
     rows = {}
-    for areas, intactness_groups in map_requests(
+    for areas, intactness_groups in map_pieces(
         piece_sums, pieces, "Tag piece", n_workers
     ):
         for code, group in areas.items():

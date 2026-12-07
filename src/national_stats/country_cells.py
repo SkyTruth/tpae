@@ -14,7 +14,7 @@ import ee
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-from shapely.geometry import mapping
+from shapely.geometry import mapping, shape
 
 from cells.export_control_mask import MERCATOR_CRS, load_control_mask, polygon_parts
 from cells.get_control_cells import calc_n_control_samples, points_to_cells
@@ -40,6 +40,7 @@ from utils.variables import (
     EE_CRS_METERS,
     EE_N_WORKERS,
     GPD_CRS_METERS,
+    INTACTNESS_CHUNK_KM,
     MAB_DESIGNATION,
     MAX_PIXELS,
     MIN_LAND_FRACTION,
@@ -73,6 +74,8 @@ KM2_PER_TREATMENT_CELL = 500
 TREATMENT_OVERSAMPLE = 2
 # Earth Engine requests in flight at once when counting and sampling pieces
 N_PIECE_WORKERS = 20
+# Narrowest piece (km) map_pieces splits a too-heavy piece into
+MIN_PIECE_KM = 25
 # Table of the polygon parts of national_pa_features, with their land (km²)
 PA_PARTS_ASSET_ID = f"projects/{PROJECT}/assets/national_pa_parts"
 # IUCN categories, strictest first; every other value ranks after them as IUCN_OTHER
@@ -241,6 +244,47 @@ def map_requests(fn, items, label, n_workers=N_PIECE_WORKERS):
                 range(len(items)),
             )
         )
+    finally:
+        # Stop unstarted requests if one failed or was interrupted
+        executor.shutdown(cancel_futures=True)
+
+
+def too_heavy(exc):
+    """True if a request failed for being too heavy to finish: no response within
+    EE_DEADLINE_MS, or Earth Engine's own time or memory limit."""
+    return isinstance(exc, TimeoutError) or any(
+        text in str(exc) for text in ("Computation timed out", "memory limit exceeded")
+    )
+
+
+def map_pieces(
+    fn, pieces, label, n_workers=N_PIECE_WORKERS, chunk_km=INTACTNESS_CHUNK_KM
+):
+    """fn(piece) for each site_chunks piece (chunk_km wide), with retries, n_workers at
+    a time; a piece too heavy to finish (too_heavy) is split into quarters, down to
+    MIN_PIECE_KM wide. A list of fn's results, one per piece or part of a piece, for
+    results that add up across pieces."""
+
+    def run(piece, km, name):
+        try:
+            return [with_retries(fn, piece, label=name)]
+        except Exception as exc:
+            if not too_heavy(exc) or km / 2 < MIN_PIECE_KM:
+                raise
+            parts = site_chunks(shape(piece.toGeoJSON()), km / 2)
+            print(f"{name}: too heavy ({exc}); split into {len(parts)}", flush=True)
+            return [
+                result
+                for j, part in enumerate(parts)
+                for result in run(part, km / 2, f"{name}.{j}")
+            ]
+
+    executor = ThreadPoolExecutor(max_workers=n_workers)
+    try:
+        nested = executor.map(
+            lambda i: run(pieces[i], chunk_km, f"{label} {i}"), range(len(pieces))
+        )
+        return [result for results in nested for result in results]
     finally:
         # Stop unstarted requests if one failed or was interrupted
         executor.shutdown(cancel_futures=True)
