@@ -35,6 +35,7 @@ As built in `country_cells.py` and `notebooks/national_stats.ipynb`:
   - This adds 0.71M km² of year-0 land and 0.57M km² of later-dated land to the 16.7M km² dated 1–2017, +7.7% (`status_yr_zero.ipynb`). It restores most of the protected land of Indonesia, Nigeria, Côte d'Ivoire, Tanzania and Senegal, and leaves out Emerald Network sites and PAs new since 2017.
   - IDs don't carry over between WDPA versions, so the snapshot is used spatially, not matched by ID.
   - The snapshot isn't in the Earth Engine Data Catalog. It is one of the dated WDPA versions in `projects/earthengine-public/assets/WCMC/WDPA`, which `ee.data.listAssets` lists. Its contents match December 2017: no PA is dated after 2017, and its feature count lies between the July 2017 and January 2018 versions.
+- **Some countries' protected land is mostly missing from current WDPA**, and their results cover only the PAs it has; they are neither flagged nor left out. Current WDPA has 109,000 km² of protected land in China, 1.2% of its land, and the December 2017 WDPA had another 1.14M km² that no current PA covers. Russia (0.54M km²) and Morocco (0.11M km², 13 times its current protected land) have the same kind of gap (`status_yr_zero.ipynb`).
 - **Start year is 2018 for every country.** Land first protected in 2018 or later is left out, since it would need a shorter window of its own. An earlier idea was a separate pseudo-site for each start year (up to 4 per country); it is not in this version.
 
 ## Cells and matching
@@ -47,7 +48,7 @@ As built in `country_cells.py` and `notebooks/national_stats.ipynb`:
     - Size is by polygon part, not summed by SITE_ID or by feature, because a site's parcels, and a feature's, are often disconnected. Sweden's "Strictly protected" feature has 53,658 km² of land in parcels spread across the country. The control mask's soft rule sizes the same way.
     - A part's land is its area times its feature's land share (GIS_AREA − GIS_M_AREA over GIS_AREA).
     - The parts are saved once per WDPA release as a table asset (`national_pa_parts`, from `country_cells.export_pa_parts`). Each cell takes the most land of a part over its 50 m pixels (`reduceToImage` with a max reducer).
-    - Cells record the land in km² (`largest_part_km2`). Class boundaries are an open item;
+    - Cells record the land in km² (`largest_part_km2`). Class boundaries are set in post-processing;
   - parent country (PRNT_ISO3) of the country's own PAs, so territory results can also be combined by sovereign country (e.g. Greenland with Denmark).
 
   Matching ignores the tags. They are used only to break results down by group (see *Aggregation*).
@@ -179,6 +180,7 @@ For each country, during development:
 - **Cross-border use:** which countries use the cross-border fallback, and for what share of pairs. Countries that still fail the gate get absolute results only.
 - **Run time:**
   - Counting interior cells over a whole large country times out (Indonesia, even with dated PAs only). Counted in 100 km pieces, it takes about 1 minute, so treatment cells are counted and sampled by piece (implementation step 5).
+  - With pieces, treatment sampling took 93 s for IDN and 230 s for BRA, but 33 minutes for DEU, where dense overlapping PAs are painted at 50 m for the interior check.
   - Absolute effectiveness takes two requests per 100 km piece. Indonesia's 930 requests, 30 at a time, took 10–13 minutes. There were 228 "too many concurrent aggregations" retries across two runs, each waiting 30–120 s. Check whether about 20 requests at a time is faster.
 - **CRI test:** the earlier tests matched 43% (before the MAB exclusion) and 52% (strict mask) of treatment cells. With the new mask (first export, sized by feature) and the cross-border sample:
   - all 4,000 in-country controls came from the 1 km grid, and the cross-border ones (Nicaragua, Panama) from the 3 km grid;
@@ -249,12 +251,12 @@ For each country, during development:
 - **OECMs as protected land.** OECMs are used only in the control mask.
 - **Size class from contiguous protected area** (adjacent PAs merged). It would capture ecological size better where small PAs adjoin, but it's too expensive to compute.
 
-## Open items
+## Left to post-processing
 
-1. **PA size class boundaries** (km² of land of the largest polygon part).
-2. **Countries whose protected land is mostly missing from current WDPA.** Current WDPA has 109,000 km² of protected land in China, 1.2% of its land. The December 2017 WDPA had another 1.14M km² that no current PA covers, so a national result for China would describe a small part of its PAs. Russia (0.54M km²) and Morocco (0.11M km², 13 times its current protected land) have the same kind of gap (`status_yr_zero.ipynb`). Decide whether to flag these national results or leave them out of world figures.
-3. **The regression adjustment fix,** shared with the site-level run (`data_analysis_plan.md`, open item 1). Until it's fixed, the impossible-score guard stays.
-4. **The representativeness gate for national results,** decided in post-processing. CRI (SMD 0.406) and DNK (0.474) fail it and would be absolute-only; BRA passes (0.017). Processing saves the diagnostics and relative CIs of every country, so the gate can be applied later.
+Processing saves what these need, so they are decided after the run:
+
+1. **PA size class boundaries.** Cells save the land of their largest polygon part, and the tag sums save size in bins a tenth of a power of ten wide.
+2. **The representativeness gate for national results.** CRI (SMD 0.406) and DNK (0.474) fail it and would be absolute-only; BRA passes (0.017). Processing saves the diagnostics and relative CIs of every country.
 
 ## Implementation order
 
@@ -265,4 +267,5 @@ For each country, during development:
 5. Replace `calc_n_treatment` in `country_cells` with the floor-plus-rate rule (m = 800, one cell per 500 km²), and lift the control cap for countries above the floor. Count and sample treatment cells by 100 km piece in `sample_treatment_cells`, with each piece's share of the sample proportional to its interior cells.
 6. Write a production run over all countries. It saves per country the cells with their tags, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums (national and per tag code), and the `country_summary` rows (country and country × group), which include the unweighted mean loss difference for avoided loss.
 7. Write a script that adds CIs and tiers, like `cleaned_results.py`, and one for the aggregation.
-8. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA).
+8. Fix the regression adjustment, shared with the site-level run (`data_analysis_plan.md`, open item 1), and check it on the test countries. Until it's fixed, the impossible-score guard stays.
+9. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA).
