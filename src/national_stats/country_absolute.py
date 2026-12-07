@@ -304,6 +304,17 @@ def tag_groups(tag_table):
     )
 
 
+def cell_groups(cells, cells_df):
+    """Each treatment cell's group under each tag, indexed by cell_ID and labelled as
+    tag_groups labels the tag sums: iucn_cat (country_cells.tag_treatment_cells) and
+    biome (biome_names). cells: build_site_cells of the tagged treatment cells and the
+    control cells; cells_df: their covariates."""
+    treat = cells[cells["protected"] == 1].set_index("cell_ID")
+    return treat[["iucn_cat"]].assign(
+        biome=biome_names(cells_df.set_index("cell_ID")["biome"])
+    )
+
+
 def group_land(tag_table):
     """Protected land (km²) of each tag and group (tag_groups) in a country's tag_sums
     rows, indexed by (tag, group): the weights of its group results."""

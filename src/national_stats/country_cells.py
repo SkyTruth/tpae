@@ -29,6 +29,7 @@ from covariates.cell_features import (
 from covariates.export_covariate_stack import load_covariate_stack
 from matching.match_cells import match_treatment_control_mdm
 from sites.chunker import SITE_STATUSES
+from sites.clean_sites import polygonal_part
 from sites.site_selector import bounds_region, site_chunks
 from utils.retries import with_retries
 from utils.variables import (
@@ -100,7 +101,9 @@ PA_COLUMNS = [
 
 
 def load_country(iso3):
-    """A country's boundary: (Earth Engine geometry, shapely geometry in EPSG:4326)."""
+    """A country's boundary: (Earth Engine geometry, shapely geometry in EPSG:4326).
+    The shapely geometry is cleaned as sites are (clean_sites.polygonal_part):
+    longitudes clamped to ±180, repaired, and only its polygon parts kept."""
     country_fc = ee.FeatureCollection(COUNTRY_BOUNDARIES_ASSET_ID).filter(
         ee.Filter.eq(COUNTRY_ISO3_PROPERTY, iso3)
     )
@@ -114,7 +117,10 @@ def load_country(iso3):
             f"No country with {COUNTRY_ISO3_PROPERTY} {iso3!r} in "
             f"{COUNTRY_BOUNDARIES_ASSET_ID}"
         )
-    return country_fc.geometry(), country_gdf.set_crs("EPSG:4326").union_all()
+    boundary = polygonal_part(country_gdf.set_crs("EPSG:4326").union_all())
+    if boundary is None or boundary.is_empty:
+        raise ValueError(f"Country {iso3} has no polygon parts")
+    return country_fc.geometry(), boundary
 
 
 def pa_filters(fc):
@@ -305,6 +311,32 @@ def calc_n_treatment_national(n_protected, n_interior):
     land (n_protected 1 km cells), at least TREATMENT_FLOOR, at most n_interior."""
     by_rate = math.ceil(n_protected / KM2_PER_TREATMENT_CELL)
     return min(n_interior, max(TREATMENT_FLOOR, by_rate))
+
+
+# Steps after which a country with too few cells gets absolute results only, as the
+# site run drops sites: the fewest cells each needs, and the reason ({n}: cells it has)
+RELATIVE_DROP_RULES = {
+    "treatment_cells": (
+        MIN_TREATMENT_CELLS,
+        "fewer than {minimum} interior treatment cells ({n})",
+    ),
+    "control_cells": (1, "no control cells"),
+    "covariates": (
+        MIN_TREATMENT_CELLS,
+        "fewer than {minimum} treatment cells kept after covariate extraction ({n})",
+    ),
+    "matching": (
+        MIN_TREATMENT_CELLS,
+        "fewer than {minimum} matched treatment cells ({n})",
+    ),
+}
+
+
+def relative_drop_reason(step, n_cells):
+    """Why the country gets no relative results after step, with n_cells of the kind
+    the step checks (RELATIVE_DROP_RULES), or None if it has enough."""
+    minimum, reason = RELATIVE_DROP_RULES[step]
+    return reason.format(minimum=minimum, n=n_cells) if n_cells < minimum else None
 
 
 def sample_points_in(mask, region, n_samples, scale_m, site_id, tile_scale=1):
