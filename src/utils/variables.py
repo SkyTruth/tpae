@@ -422,7 +422,7 @@ BIOME_LABELS = {
     8: "Temperate Grasslands, Savannas & Shrublands",
     9: "Flooded Grasslands & Savannas",
     10: "Montane Grasslands & Shrublands",
-    11: "N/A",
+    11: "Tundra",
     12: "Mediterranean Forests, Woodlands & Scrub",
     13: "Deserts & Xeric Shrublands",
     14: "Mangroves",
