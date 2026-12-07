@@ -196,12 +196,15 @@ For each country, during development:
 
 | Score | Combined as |
 | --- | --- |
-| Absolute condition and loss | Pooled from the national area and intactness sums, as if all protected land were one site. The national run must save these sums per country. |
+| Absolute condition and loss | Pooled from the national area and intactness sums, as if all protected land were one site. The national run must save these sums per country, and per tag code for groups (below). |
 | Relative condition | Mean of national scores weighted by protected land area, over countries with relative results |
 | Relative loss | Mean of national scores weighted by protected land area × mean pair weight, so it stays habitat-weighted like the national score. δ uses the combined mean pair weight. |
 
 - **Uncertainty:** countries are independent samples, so SE = √(Σ w² SE²) with weights summing to 1, and df comes from Welch–Satterthwaite. Better, No better and Uncertain follow from the 90% t-CI, as at site level.
-- **IUCN categories** (and size classes, designation years and biomes) come from the cell tags. Within each country, a group's relative scores come from its own treatment cells and their matched pairs, with balance checked within the group (see *Balance at aggregate levels*). The national group scores then combine as above.
+- **IUCN categories** (and size classes, designation years and biomes) get all four scores and a tier, like the world.
+  - **Relative:** within each country, a group's relative scores come from its own treatment cells (tagged as in *Cells and matching*) and their matched pairs, with balance checked within the group (see *Balance at aggregate levels*). The national group scores then combine as above.
+  - **Absolute:** each protected pixel gets the same tags, packed into one tag code with its biome (`country_absolute.tag_code_image`). The national run saves the area and intactness sums of each tag code (`tag_sums`, two more requests per 100 km piece), and a group's absolute scores pool the sums of its codes over countries.
+  - **Bins:** size is saved in bins a tenth of a power of ten wide, and year by year, so class boundaries can be set after the run without redoing it. Size class boundaries must fall on bin edges, such as 1, 10, 100 and 1,000 km² (2 and 5 km² are within 0.6%).
 - **Coverage:** absolute scores cover every country, but relative scores cover only countries with relative results. Report that share of protected land, e.g. "relative results cover 85% of the world's protected land". Don't impute missing countries.
 
 ### Balance at aggregate levels
