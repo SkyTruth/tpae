@@ -78,8 +78,9 @@ PA_PARTS_ASSET_ID = f"projects/{PROJECT}/assets/national_pa_parts"
 # IUCN categories, strictest first; every other value ranks after them as IUCN_OTHER
 IUCN_ORDER = ["Ia", "Ib", "II", "III", "IV", "V", "VI"]
 IUCN_OTHER = "Not reported/assigned/applicable"
-# Treatment cells per tagging request, to keep uploads under Earth Engine's 10 MB limit
-TAG_BATCH_SIZE = 2000
+# Treatment cells per tagging request; spread-out cells each need their own tiles, and
+# 2,000 of them in Brazil exceed the request deadline
+TAG_BATCH_SIZE = 250
 # WDPA attributes downloaded for the PA summary
 PA_COLUMNS = [
     "SITE_ID",
@@ -350,34 +351,43 @@ def parent_iso3(pa_attrs, country):
     return own.mode().iloc[0] if not own.empty else country
 
 
-def tag_treatment_cells(cells, pas):
-    """cells with tags from the PAs that cover them (national_pas), read at
-    INTERIOR_SCALE_M, in batches of TAG_BATCH_SIZE:
-    - iucn_cat: the strictest IUCN category of dated and re-dated PAs (IUCN_ORDER, else
-      IUCN_OTHER);
-    - designation_year: the earliest STATUS_YR of dated PAs, or NaN on land dated only
-      by the December 2017 WDPA;
-    - largest_part_km2: the most land of a PA polygon part (PA_PARTS_ASSET_ID).
+def tag_images(pas):
+    """Each pixel's tags from the PAs that cover it (national_pas), masked where none
+    does (server side):
+    - iucn_rank: the strictest IUCN category of dated and re-dated PAs, as its rank in
+      IUCN_ORDER from 1, or len(IUCN_ORDER) + 1 for IUCN_OTHER;
+    - year: the earliest STATUS_YR of dated PAs, masked on land dated only by the
+      December 2017 WDPA;
+    - size: the most land (km²) of a PA polygon part (PA_PARTS_ASSET_ID).
     """
-    ranks = {cat: rank for rank, cat in enumerate(IUCN_ORDER, start=1)}
-    other_rank = len(IUCN_ORDER) + 1
-    iucn = (
-        pas["dated"]
-        .merge(pas["redated"])
-        .map(
-            lambda f: f.set(
-                "iucn_rank", ee.Dictionary(ranks).get(f.get("IUCN_CAT"), other_rank)
-            )
-        )
-        .reduceToImage(["iucn_rank"], ee.Reducer.min())
-    )
+    both = pas["dated"].merge(pas["redated"])
+    # Least strict first, so each pixel keeps its strictest category; filtering
+    # instead of mapping a rank onto features keeps Earth Engine's spatial index
+    layers = [both.filter(ee.Filter.inList("IUCN_CAT", IUCN_ORDER).Not())] + [
+        both.filter(ee.Filter.eq("IUCN_CAT", cat)) for cat in reversed(IUCN_ORDER)
+    ]
+    iucn = ee.Image(0).int()
+    for rank, layer in zip(range(len(IUCN_ORDER) + 1, 0, -1), layers):
+        iucn = iucn.paint(layer, rank)
+    iucn = iucn.selfMask()
     year = pas["dated"].reduceToImage(["STATUS_YR"], ee.Reducer.min())
     size = ee.FeatureCollection(PA_PARTS_ASSET_ID).reduceToImage(
         ["land_km2"], ee.Reducer.max()
     )
-    image = ee.Image.cat(
+    return ee.Image.cat(
         [iucn.rename("iucn_rank"), year.rename("year"), size.rename("size")]
     )
+
+
+def tag_treatment_cells(cells, pas):
+    """cells with the tag_images of the pixels in them, read at INTERIOR_SCALE_M, in
+    batches of TAG_BATCH_SIZE:
+    - iucn_cat: the strictest IUCN category (IUCN_ORDER, else IUCN_OTHER);
+    - designation_year: the earliest designation year, or NaN on land dated only by
+      the December 2017 WDPA;
+    - largest_part_km2: the most land of a PA polygon part.
+    """
+    image = tag_images(pas)
 
     def tag_batch(batch):
         # Cells in the grid's own coordinates, so 50 m pixels tile them exactly
@@ -409,7 +419,7 @@ def tag_treatment_cells(cells, pas):
         .set_index("row")
         .reindex(range(len(cells)), columns=["iucn_rank_min", "year_min", "size_max"])
     )
-    labels = {rank: cat for cat, rank in ranks.items()}
+    labels = dict(enumerate(IUCN_ORDER, start=1))
     return cells.assign(
         iucn_cat=[labels.get(rank, IUCN_OTHER) for rank in tags["iucn_rank_min"]],
         designation_year=tags["year_min"].to_numpy(),
