@@ -125,40 +125,52 @@ def country_summary(match_df, treat_df, cells_df, pairs, matched_cells, f, area_
     return {"area_km2": area_km2, "sampling_fraction": f, **row}
 
 
-def group_summaries(
-    tags, match_df, treat_df, cells_df, pairs, matched_cells, f, area_km2
-):
-    """summary_row of each country × group of treatment cells used, for each tag.
+def group_summaries(tags, land, match_df, treat_df, cells_df, pairs, matched_cells, f):
+    """summary_row of each country × group, for each tag, weighted by the group's
+    protected land.
 
-    tags: DataFrame of tag columns (e.g. iucn_cat, or binned size class or year)
-    indexed by treatment cell_ID. A group's diagnostics use its treatment cells and
-    all the country's controls; its area is area_km2 times its share of the treatment
-    cells used, which the random sample estimates without bias. One row per tag and
-    group (tag, group, area_km2, ...).
+    tags: DataFrame of tag columns (e.g. iucn_cat, biome) indexed by treatment cell_ID;
+    land: the country's protected land (km²) indexed by (tag, group), with every tag
+    in tags (country_absolute.group_land). A group's diagnostics use its treatment
+    cells and all the country's controls. A group with land but no treatment cells
+    gets a row without relative results, so it counts against coverage. One row per
+    tag and group (tag, group, area_km2, cell_share, land_share, ...); cell_share over
+    land_share shows how well the treatment cells cover the group.
     """
     cells = ci_cells(matched_cells)
     treat_ids = cells_df.loc[cells_df["protected"] == 1, "cell_ID"].to_numpy()
     rows = []
     for tag in tags.columns:
         group_of = tags[tag].reindex(treat_ids)
-        for group, ids in group_of.groupby(group_of).groups.items():
+        cell_ids = group_of.groupby(group_of).groups
+        tag_land = land[tag]
+        for group in tag_land.index.union(list(cell_ids)):
+            ids = cell_ids.get(group, [])
+            area = tag_land.get(group, 0.0)
+            row = {
+                "tag": tag,
+                "group": group,
+                "area_km2": area,
+                "cell_share": len(ids) / len(treat_ids),
+                "land_share": area / tag_land.sum(),
+            }
+            if not len(ids):
+                rows.append({**row, "n_matched_treat": 0})
+                continue
             in_group = pairs["treat_cell_id"].isin(ids)
             group_pairs = pairs.copy()
             group_pairs.loc[~in_group, DIFF_COLUMNS] = np.nan
-            row = summary_row(
-                match_df[match_df["treat_cell_id"].isin(ids)],
-                treat_df[treat_df["cell_ID"].isin(ids)],
-                cells_df[(cells_df["protected"] == 0) | cells_df["cell_ID"].isin(ids)],
-                group_pairs,
-                cells,
-                f,
+            row.update(
+                summary_row(
+                    match_df[match_df["treat_cell_id"].isin(ids)],
+                    treat_df[treat_df["cell_ID"].isin(ids)],
+                    cells_df[
+                        (cells_df["protected"] == 0) | cells_df["cell_ID"].isin(ids)
+                    ],
+                    group_pairs,
+                    cells,
+                    f,
+                )
             )
-            rows.append(
-                {
-                    "tag": tag,
-                    "group": group,
-                    "area_km2": area_km2 * len(ids) / len(treat_ids),
-                    **row,
-                }
-            )
+            rows.append(row)
     return pd.DataFrame(rows)
