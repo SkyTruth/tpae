@@ -34,8 +34,9 @@ from utils.variables import (
 # Results columns: absolute_effectiveness.py's, with country in place of site_id
 COLUMNS = ["country", *SITE_COLUMNS[1:]]
 # Masks whose areas are summed per group
-AREA_NAMES = ("habitat_end", "land", "loss", "habitat_start")
-# Area (km²) and intactness sums behind a row's scores, for pooling countries
+AREA_NAMES = ("habitat_end", "land", "loss", "habitat_start", "no_land_cover")
+# Area (km²) and intactness sums behind a row's scores, for pooling countries, and
+# its protected land without land cover
 SUM_COLUMNS = [f"{name}_km2" for name in AREA_NAMES] + [
     "intactness_sum",
     "intactness_weight",
@@ -57,7 +58,8 @@ loss_analyzer = HabitatLossAnalyzer()
 
 def country_rasters(inputs_region, start_yr):
     """The rasters absolute_effectiveness.py builds for a site, from input images that
-    overlap inputs_region, by name (server side)."""
+    overlap inputs_region, by name (server side). Land is only land with land cover in
+    the start and end years; no_land_cover is the rest (GLC gaps over some islands)."""
     glc = processor.process_glc(inputs_region, start_yr)
     gpw = processor.process_gpw(start_yr)
     forty = processor.process_forty(inputs_region, start_yr)
@@ -75,12 +77,14 @@ def country_rasters(inputs_region, start_yr):
     driver_class = loss_analyzer.get_driver_class_image(lc_end, loss)
     # Group code: (start land cover class + 1) * GROUP_BASE + driver class
     group = lc_start.add(1).unmask(0).multiply(GROUP_BASE).add(driver_class.unmask(0))
+    has_land_cover = lc_start.mask().And(lc_end.mask())
     return {
         "glc": glc,
         "gpw": gpw,
         "forty": forty,
         "hgfc": hgfc,
-        "land": land,
+        "land": land.And(has_land_cover),
+        "no_land_cover": land.And(has_land_cover.Not()),
         "lc_end": lc_end,
         "lc_start": lc_start,
         "habitat_end": habitat_end,
@@ -181,7 +185,8 @@ def analyze_country(
 
     country_shape: the country's shapely geometry (EPSG:4326), cut into site_chunks
     pieces; protected: 0/1 protected land image (country_cells.protected_land). Two
-    requests per piece (areas and intactness), n_workers at a time.
+    requests per piece (areas and intactness), n_workers at a time. Raises ValueError
+    if no protected land has land cover.
     """
     row = {"country": country, "start_year": start_yr, "end_year": ANALYSIS_END_YR}
     pieces = site_chunks(country_shape)
@@ -228,7 +233,13 @@ def analyze_country(
         # Stop unstarted requests if one failed or was interrupted
         executor.shutdown(cancel_futures=True)
 
-    fill_absolute_row(row, merge_groups(piece_groups), intactness_sums)
+    groups = merge_groups(piece_groups)
+    if not sum(group["land"] for group in groups.values()):
+        no_cover = sum(group["no_land_cover"] for group in groups.values())
+        raise ValueError(
+            f"{country}: no protected land with land cover ({no_cover:.1f} km² without)"
+        )
+    fill_absolute_row(row, groups, intactness_sums)
     return row
 
 

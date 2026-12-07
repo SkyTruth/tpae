@@ -148,6 +148,10 @@ where A_c is the country's protected land (km²), f is one global sampling rate 
 Everything below is as in `data_analysis_plan.md`:
 
 - **Absolute condition and loss** are computed over every PA pixel in the country (`country_absolute.py`, in 100 km pieces).
+- **Land cover gaps:** GLC-FCS30D has no data over some islands that the Hansen land mask counts as land. Absolute results and tag sums count only land with land cover in the start and end years; the rest is saved as `no_land_cover_km2`, and a country with none gets no results.
+  - Before this, Seychelles got scores of 0 and tier 2 from its 135.6 km² of protected land on Aldabra, none of it under land cover. A site in a gap fails instead ("Image with no bands"), but a country's bounds reach some GLC images.
+  - A 1 km screen of every country but Canada, France, India, Russia and the USA found protected land without land cover in Vanuatu (449 km²), Fiji (447), the Solomon Islands (185), Seychelles (136) and Palau (36), all of their protected land, and in Papua New Guinea (191 km², 1.1%).
+  - The Hansen mask has no data over Seychelles' main islands or Samoa, Tonga, Tuvalu, Nauru and the Marshall Islands, so their land is left out of both runs.
 - **Relative condition and loss** come from the matched pairs, with the regression adjustment. Relative loss is weighted by pair habitat weight.
 - **CIs** come from `relative_uncertainty.py`: 10 km blocks, finite population correction, 90% t-CI with Satterthwaite df.
 - **Match gate:**
