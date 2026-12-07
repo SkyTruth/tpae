@@ -20,12 +20,13 @@ from absolute_effectiveness.absolute_effectiveness import (
 from absolute_effectiveness.data_processor import DataProcessor
 from absolute_effectiveness.habitat_condition import HabitatConditionAnalyzer
 from absolute_effectiveness.habitat_loss import HabitatLossAnalyzer
-from national_stats.country_cells import map_pieces, tag_images
+from national_stats.country_cells import IUCN_ORDER, IUCN_OTHER, map_pieces, tag_images
 from sites.site_selector import bounds_region, site_chunks
 from utils.retries import with_retries
 from utils.variables import (
     ANALYSIS_END_YR,
     BIOME_ASSET_ID,
+    BIOME_LABELS,
     GLC_LABELS,
     KERNEL_RADIUS_M,
 )
@@ -46,6 +47,8 @@ YEAR_ORIGIN = 1800
 # Size bins per power of ten of km², and the bin starting at 1 km²
 SIZE_BINS_PER_DECADE = 10
 SIZE_BIN_OF_1_KM2 = 50
+# Biome group of protected land outside every RESOLVE ecoregion (tag code biome 0)
+NO_BIOME = "no biome"
 
 processor = DataProcessor.from_gee_defaults()
 condition_analyzer = HabitatConditionAnalyzer()
@@ -281,6 +284,32 @@ def decode_tag_codes(codes):
             "size_min_km2": 10.0
             ** ((parts["size_bin"] - SIZE_BIN_OF_1_KM2) / SIZE_BINS_PER_DECADE),
         }
+    )
+
+
+def biome_names(biomes):
+    """BIOME_LABELS name of each BIOME_NUM, or NO_BIOME for 0 (no ecoregion)."""
+    return pd.Series(biomes).map(BIOME_LABELS).fillna(NO_BIOME)
+
+
+def tag_groups(tag_table):
+    """The group of each tag_sums row under each tag, labelled as treatment cells'
+    tags are: iucn_cat (IUCN_ORDER, else IUCN_OTHER) and biome (biome_names)."""
+    iucn_labels = dict(enumerate(IUCN_ORDER, start=1))
+    return pd.DataFrame(
+        {
+            "iucn_cat": tag_table["iucn_rank"].map(iucn_labels).fillna(IUCN_OTHER),
+            "biome": biome_names(tag_table["biome"]),
+        }
+    )
+
+
+def group_land(tag_table):
+    """Protected land (km²) of each tag and group (tag_groups) in a country's tag_sums
+    rows, indexed by (tag, group): the weights of its group results."""
+    groups = tag_groups(tag_table)
+    return pd.concat(
+        {tag: tag_table["land_km2"].groupby(groups[tag]).sum() for tag in groups}
     )
 
 

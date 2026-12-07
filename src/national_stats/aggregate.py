@@ -31,8 +31,9 @@ YEARS = ANALYSIS_END_YR - ANALYSIS_START_YR
 
 
 def passes_gate(rows, checks=GATE_COLUMNS):
-    """Whether each row passes every listed check of the match gate."""
-    return rows[list(checks)].fillna(False).astype(bool).all(axis=1)
+    """Whether each row passes every listed check of the match gate; a missing check
+    fails."""
+    return rows[list(checks)].eq(True).all(axis=1)
 
 
 def pool_absolute(rows):
