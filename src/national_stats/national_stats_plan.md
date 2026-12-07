@@ -175,7 +175,11 @@ For each country, during development:
   - The 3 km grid is enough in 90 countries, which hold 94% of the world's protected land. 53 countries (5%) need the 1 km grid.
   - 49 countries (0.8%) fall short even on the 1 km grid, mostly small islands and microstates. Among larger ones, the share of the 8,000 requested they can supply is BEL 69%, CHE 59%, BTN 47%, HRV 36%, SVK 34%, SVN 6% and DNK 0.1%.
   - Eligible land is 18.0% in GBR, 16.5% in FIN and 24.7% in SWE (0.4% when sized by feature).
-- **Control grid:** compare CRI's match coverage, balance and CI widths on the 3 km and 1 km grids.
+- **Control grid:** keep the 1 km fallback. CRI was rerun with the same treatment cells and controls from the 3 km grid only, which supplied 1,200 in-country and 4,153 cross-border controls (7,971 and 7,967 with the fallback, of 8,000 requested each). Against the run with the fallback:
+  - match coverage fell from 82% to 76%, so 1,051 treatment cells were needed for about 800 matched (978 with the fallback);
+  - cross-border pairs rose from 18% to 23%, and mean control reuse from 2.0 to 2.9;
+  - every covariate stayed balanced, but the largest |SMD| rose from 0.181 to 0.200, and the representativeness SMD from 0.41 to 0.51;
+  - the relative condition CI was 15% wider and the relative loss CI 2.2 times as wide. Relative loss rose from 0.14 to 0.34 percentage points per year, with fewer controls each carrying more weight.
 - **Matching:** match coverage, representativeness and balance.
 - **Cross-border use:** which countries use the cross-border fallback, and for what share of pairs. Countries that still fail the gate get absolute results only.
 - **Run time:**

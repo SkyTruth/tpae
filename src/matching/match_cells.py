@@ -566,12 +566,9 @@ def scored_pairs_path(site_id, match_method: str = "mdm"):
     return f"{folder}scored_pairs_{match_method}_{site_id}.parquet"
 
 
-def save_matching_outputs(
-    site_cells, cells_df, match_df, site_id, match_method: str = "mdm"
-):
-    """Write a site's match table and matched cells to GCS (see match_output_paths).
+def matched_cells_table(site_cells, cells_df, match_df, site_id):
+    """The matched cells, with their geometry, cell_ID, protected flag and covariates.
 
-    Matched cells keep their geometry, cell_ID, protected flag and covariates.
     site_cells: the site's cells with cell_IDs (build_site_cells); cells_df: the
     site's cell covariates, keyed by the same cell_IDs.
     """
@@ -590,10 +587,18 @@ def save_matching_outputs(
             f"Site {site_id}: cell files and cell covariates disagree; "
             "re-run extract_cell_covariates.py"
         )
+    return matched.drop(columns="protected_cells")
 
+
+def save_matching_outputs(
+    site_cells, cells_df, match_df, site_id, match_method: str = "mdm"
+):
+    """Write a site's match table and matched cells (matched_cells_table) to GCS (see
+    match_output_paths)."""
+    matched = matched_cells_table(site_cells, cells_df, match_df, site_id)
     table_path, cells_path = match_output_paths(site_id, match_method)
     # attrs hold in-memory matching details, which parquet metadata can't store
     match_table = match_df.copy()
     match_table.attrs = {}
     match_table.to_parquet(table_path, index=False)
-    matched.drop(columns="protected_cells").to_parquet(cells_path, index=False)
+    matched.to_parquet(cells_path, index=False)

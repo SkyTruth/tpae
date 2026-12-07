@@ -159,6 +159,36 @@ def combined_result(rows, included, rules=RULES, level=CI_LEVEL):
     }
 
 
+def country_result(
+    absolute_row, summary=None, checks=GATE_COLUMNS, rules=RULES, level=CI_LEVEL
+):
+    """One country's combined_result (scores, CIs and tier), as for the world.
+    absolute_row: country_absolute.analyze_country's (for SUM_COLUMNS); summary:
+    country_summary.country_summary's, or None for a country without relative
+    results. Its relative results count if it passes the listed gate checks."""
+    row = {
+        "area_km2": absolute_row["site_land_area_km2"],
+        **(summary or {}),
+        **{col: absolute_row[col] for col in SUM_COLUMNS},
+    }
+    # Columns combine_relative and the gate read, missing without relative results
+    needed = [
+        "mean_pair_habitat_weight",
+        "n_matched_treat",
+        "effective_loss_pairs",
+        *GATE_COLUMNS,
+        *[
+            f"{name}_{field}"
+            for name in ("condition", "loss", "avoided_loss")
+            for field in CI_FIELDS
+        ],
+    ]
+    rows = pd.DataFrame([row]).reindex(
+        columns=[*row, *(c for c in needed if c not in row)]
+    )
+    return combined_result(rows, passes_gate(rows, checks), rules, level)
+
+
 def group_results(group_rows, included, level=CI_LEVEL):
     """combine_relative of each tag and group over its country × group rows
     (group_summaries); included: which rows count, e.g. passes_gate(group_rows).
