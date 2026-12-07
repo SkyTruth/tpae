@@ -7,6 +7,8 @@ country, reduced over the country in grid pieces (site_chunks).
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import ee
+import numpy as np
+import pandas as pd
 
 from absolute_effectiveness.absolute_effectiveness import (
     COLUMNS as SITE_COLUMNS,
@@ -18,14 +20,32 @@ from absolute_effectiveness.absolute_effectiveness import (
 from absolute_effectiveness.data_processor import DataProcessor
 from absolute_effectiveness.habitat_condition import HabitatConditionAnalyzer
 from absolute_effectiveness.habitat_loss import HabitatLossAnalyzer
+from national_stats.country_cells import map_requests, tag_images
 from sites.site_selector import bounds_region, site_chunks
 from utils.retries import with_retries
-from utils.variables import ANALYSIS_END_YR, GLC_LABELS, KERNEL_RADIUS_M
+from utils.variables import (
+    ANALYSIS_END_YR,
+    BIOME_ASSET_ID,
+    GLC_LABELS,
+    KERNEL_RADIUS_M,
+)
 
 # Results columns: absolute_effectiveness.py's, with country in place of site_id
 COLUMNS = ["country", *SITE_COLUMNS[1:]]
 # Masks whose areas are summed per group
 AREA_NAMES = ("habitat_end", "land", "loss", "habitat_start")
+# Area (km²) and intactness sums behind a row's scores, for pooling countries
+SUM_COLUMNS = [f"{name}_km2" for name in AREA_NAMES] + [
+    "intactness_sum",
+    "intactness_weight",
+]
+# Number of values of each part of a tag code (tag_code_image), most significant first
+TAG_RADICES = {"iucn_rank": 16, "biome": 16, "year": 256, "size_bin": 128}
+# Years are stored as years after YEAR_ORIGIN (at least 1); 0 is unknown
+YEAR_ORIGIN = 1800
+# Size bins per power of ten of km², and the bin starting at 1 km²
+SIZE_BINS_PER_DECADE = 10
+SIZE_BIN_OF_1_KM2 = 50
 
 processor = DataProcessor.from_gee_defaults()
 condition_analyzer = HabitatConditionAnalyzer()
@@ -145,6 +165,11 @@ def fill_absolute_row(row, groups, intactness_sums):
         row["extent"], row["intactness"]
     )
 
+    # Sums the scores come from, for pooling countries (SUM_COLUMNS)
+    row.update({f"{name}_km2": areas[name] for name in AREA_NAMES})
+    row["intactness_sum"] = sum(total for total, _ in intactness_sums)
+    row["intactness_weight"] = sum(weight for _, weight in intactness_sums)
+
 
 def analyze_country(
     country, start_yr, country_shape, protected, n_workers=MAX_EE_REQUESTS
@@ -202,3 +227,118 @@ def analyze_country(
 
     fill_absolute_row(row, merge_groups(piece_groups), intactness_sums)
     return row
+
+
+def tag_code_image(pas):
+    """One integer per pixel packing its tags (country_cells.tag_images) and biome
+    (BIOME_NUM of the RESOLVE ecoregions, as for cells), each in its range of
+    TAG_RADICES; a part is 0 where no PA or ecoregion gives it (server side). Years
+    count from YEAR_ORIGIN (earlier ones as 1), and the biome's highest value holds
+    every code above it. Sizes are binned SIZE_BINS_PER_DECADE per power of ten, so
+    classes can be formed from the bins later."""
+    tags = tag_images(pas)
+    biome = (
+        ee.Image(0)
+        .int()
+        .paint(ee.FeatureCollection(BIOME_ASSET_ID), "BIOME_NUM")
+        .min(TAG_RADICES["biome"] - 1)
+    )
+    year = tags.select("year").subtract(YEAR_ORIGIN).clamp(1, TAG_RADICES["year"] - 1)
+    size_bin = (
+        tags.select("size")
+        .log10()
+        .multiply(SIZE_BINS_PER_DECADE)
+        .floor()
+        .add(SIZE_BIN_OF_1_KM2)
+        .clamp(0, TAG_RADICES["size_bin"] - 1)
+    )
+    parts = {
+        "iucn_rank": tags.select("iucn_rank"),
+        "biome": biome,
+        "year": year,
+        "size_bin": size_bin,
+    }
+    code = ee.Image(0)
+    for name, radix in TAG_RADICES.items():
+        code = code.multiply(radix).add(parts[name].unmask(0))
+    return code.int().rename("tag_code")
+
+
+def decode_tag_codes(codes):
+    """The tags packed in tag codes (tag_code_image), as a DataFrame: iucn_rank, biome,
+    year (NaN if unknown), size_bin and size_min_km2 (the bin's lower bound)."""
+    rest = np.asarray(codes, dtype=np.int64)
+    parts = {}
+    for name, radix in reversed(TAG_RADICES.items()):
+        parts[name] = rest % radix
+        rest = rest // radix
+    return pd.DataFrame(
+        {
+            "iucn_rank": parts["iucn_rank"],
+            "biome": parts["biome"],
+            "year": np.where(parts["year"] > 0, parts["year"] + YEAR_ORIGIN, np.nan),
+            "size_bin": parts["size_bin"],
+            "size_min_km2": 10.0
+            ** ((parts["size_bin"] - SIZE_BIN_OF_1_KM2) / SIZE_BINS_PER_DECADE),
+        }
+    )
+
+
+def intactness_sums_by_group(intactness, group_image, region):
+    """condition_analyzer.intactness_sums per value of the integer group_image, in one
+    request: {group: (sum of intactness, sum of pixel weights)}."""
+    groups = (
+        intactness.addBands(group_image.unmask(0).int().rename("group"))
+        .reduceRegion(
+            ee.Reducer.sum()
+            .combine(ee.Reducer.mean(), sharedInputs=True)
+            .group(groupField=1, groupName="group"),
+            region,
+            scale=condition_analyzer.intactness_scale_m,
+            crs=condition_analyzer.crs,
+            maxPixels=condition_analyzer.max_pixels,
+            tileScale=condition_analyzer.tile_scale,
+        )
+        .get("groups")
+        .getInfo()
+    )
+    # Weight = sum / mean, as in intactness_sums; no mean where a group has no habitat
+    return {
+        int(g["group"]): (g["sum"], g["sum"] / g["mean"] if g.get("mean") else 0)
+        for g in groups
+    }
+
+
+def tag_sums(start_yr, country_shape, protected, tag_code, n_workers=MAX_EE_REQUESTS):
+    """SUM_COLUMNS of the country's protected pixels per tag code (tag_code_image),
+    with the decoded tags (decode_tag_codes): one row per code with land. Same rasters
+    and pieces as analyze_country, two requests per piece, n_workers at a time.
+    aggregate.pool_absolute of any set of rows gives those rows' absolute scores."""
+    pieces = site_chunks(country_shape)
+    inputs_region = bounds_region(country_shape, KERNEL_RADIUS_M)
+    rasters = country_rasters(inputs_region, start_yr)
+    masks = {name: rasters[name].updateMask(protected) for name in AREA_NAMES}
+    intactness = rasters["intactness"].updateMask(protected)
+
+    def piece_sums(piece):
+        site = (ee.FeatureCollection(piece), piece)
+        return (
+            loss_analyzer.sum_areas_by_group_km2(site, masks, tag_code),
+            intactness_sums_by_group(intactness, tag_code, piece),
+        )
+
+    rows = {}
+    for areas, intactness_groups in map_requests(
+        piece_sums, pieces, "Tag piece", n_workers
+    ):
+        for code, group in areas.items():
+            row = rows.setdefault(code, dict.fromkeys(SUM_COLUMNS, 0.0))
+            for name in AREA_NAMES:
+                row[f"{name}_km2"] += group[name]
+        for code, (total, weight) in intactness_groups.items():
+            row = rows.setdefault(code, dict.fromkeys(SUM_COLUMNS, 0.0))
+            row["intactness_sum"] += total
+            row["intactness_weight"] += weight
+    table = pd.DataFrame.from_dict(rows, orient="index").rename_axis("tag_code")
+    table = table[table["land_km2"] > 0].reset_index()
+    return pd.concat([table, decode_tag_codes(table["tag_code"])], axis=1)
