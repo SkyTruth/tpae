@@ -682,6 +682,73 @@ RELATIVE_RESULTS_TEMPLATE = (
 RELATIVE_RESULTS = RELATIVE_RESULTS_TEMPLATE.format(group=SITE_GROUP)
 # unchunker.py: every chunk's tables merged, with dropped sites and a summary
 GLOBAL_RESULTS_PREFIX = f"gs://{GCS_BUCKET}/global_results/"
+
+# National run (src/national_stats/pipeline/): one country per run; each _TEMPLATE takes
+# the country's ISO3 as {country}
+NATIONAL_RUN_PREFIX = f"gs://{GCS_BUCKET}/national_run/"
+# clean_country.py: cleaned boundary, JSON summary of the run, and PA attributes
+NATIONAL_COUNTRY_GEOMS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}country_geoms/country_geoms_{{country}}.parquet"
+)
+NATIONAL_COUNTRY_GEOMS_META_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}country_geoms/country_geoms_{{country}}.json"
+)
+NATIONAL_PA_TABLE_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}country_geoms/pa_table_{{country}}.parquet"
+)
+# Steps that dropped the country, with the reason (dropped_countries.py)
+NATIONAL_DROPPED_COUNTRY_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}country_geoms/dropped_country_{{country}}.csv"
+)
+# get_treatment_cells.py: tagged treatment cells, and the counts that sized them
+NATIONAL_TREATMENT_CELLS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}cells/treatment_cells_{{country}}.parquet"
+)
+NATIONAL_TREATMENT_COUNTS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}cells/treatment_counts_{{country}}.json"
+)
+# get_control_cells.py
+NATIONAL_CONTROL_CELLS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}cells/control_cells_{{country}}.parquet"
+)
+# extract_cell_covariates.py
+NATIONAL_CELL_COVARIATES_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}cell_covariates/{{country}}.parquet"
+)
+# MDM_match_cells.py: match table, treatment table, cells used and matched cells
+NATIONAL_MATCH_TABLE_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}matches/match_table_mdm_{{country}}.parquet"
+)
+NATIONAL_TREAT_TABLE_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}matches/treat_table_mdm_{{country}}.parquet"
+)
+NATIONAL_CELLS_USED_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}matches/cells_used_mdm_{{country}}.parquet"
+)
+NATIONAL_MATCHED_CELLS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}matches/matched_cells_mdm_{{country}}.parquet"
+)
+# MDM_match_cells.py: match diagnostics and report card
+NATIONAL_MATCH_DIAGNOSTICS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}match_diagnostics/diagnostics_{{country}}.csv"
+)
+NATIONAL_MATCH_REPORT_CARD_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}match_diagnostics/report_card_{{country}}.csv"
+)
+# relative_effectiveness.py: scored pairs and the relative results row
+NATIONAL_SCORED_PAIRS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}matches/scored_pairs_mdm_{{country}}.parquet"
+)
+NATIONAL_RELATIVE_RESULTS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}relative_results/relative_results_{{country}}.csv"
+)
+# absolute_effectiveness.py: the absolute results row and the tag sums
+NATIONAL_ABSOLUTE_RESULTS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}absolute_results/absolute_results_{{country}}.csv"
+)
+NATIONAL_TAG_SUMS_TEMPLATE = (
+    f"{NATIONAL_RUN_PREFIX}absolute_results/tag_sums_{{country}}.parquet"
+)
 # Earth Engine request timeout (ms); a request with no response by then is not retried
 EE_DEADLINE_MS = 360_000
 # Number of Earth Engine requests to run at once
