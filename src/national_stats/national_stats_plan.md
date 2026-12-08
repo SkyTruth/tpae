@@ -47,7 +47,7 @@ As built in `country_cells.py` and `notebooks/national_stats.ipynb`:
   - PA size: from the land of the largest intersecting PA polygon part, among the PAs listed under *Protected land*, so a small PA inside a larger one takes the larger size.
     - Size is by polygon part, not summed by SITE_ID or by feature, because a site's parcels, and a feature's, are often disconnected. Sweden's "Strictly protected" feature has 53,658 km² of land in parcels spread across the country. The control mask's soft rule sizes the same way.
     - A part's land is its area times its feature's land share (GIS_AREA − GIS_M_AREA over GIS_AREA).
-    - The parts are saved once per WDPA release as a table asset (`national_pa_parts`, from `country_cells.export_pa_parts`). Each cell takes the most land of a part over its 50 m pixels (`reduceToImage` with a max reducer).
+    - The parts are saved once per WDPA release as a table asset (`pa_part_sizes`, from `country_cells.export_pa_parts`). Each cell takes the most land of a part over its 50 m pixels (`reduceToImage` with a max reducer).
     - Cells record the land in km² (`largest_part_km2`). Size classes are set in post-processing;
   - Parent country (PRNT_ISO3) of the country's own PAs, so territory results can also be combined by sovereign country (e.g. Greenland with Denmark).
 
