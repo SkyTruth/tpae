@@ -237,15 +237,27 @@ def weighted_smd(rows, included):
 
 def covered_vs_uncovered(rows, included):
     """Pooled absolute scores and area-weighted mean treatment cell covariates of the
-    rows with relative results (covered) and without (uncovered)."""
+    rows with relative results (covered) and without (uncovered). Covariate means use
+    the rows that have them (area_km2_with_covariates): rows without treatment cells
+    have none."""
     out = {}
     for name, mask in [("covered", included), ("uncovered", ~included)]:
         part = rows[mask]
         if part.empty:
             continue
+        has = part[f"treat_mean_{COVARIATES[0]}"].notna()
         means = {
-            cov: np.average(part[f"treat_mean_{cov}"], weights=part["area_km2"])
+            cov: np.average(
+                part.loc[has, f"treat_mean_{cov}"], weights=part.loc[has, "area_km2"]
+            )
+            if has.any()
+            else np.nan
             for cov in COVARIATES
         }
-        out[name] = {**pool_absolute(part), "area_km2": part["area_km2"].sum(), **means}
+        out[name] = {
+            **pool_absolute(part),
+            "area_km2": part["area_km2"].sum(),
+            "area_km2_with_covariates": part.loc[has, "area_km2"].sum(),
+            **means,
+        }
     return pd.DataFrame(out)
