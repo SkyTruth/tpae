@@ -180,6 +180,16 @@ class NoLandCoverError(ValueError):
     """A country with no protected land under land cover, so no absolute results."""
 
 
+def land_cover_drop_reason(inputs_region):
+    """Why habitat can't be scored in inputs_region (no GLC images over it, so land
+    cover has no bands to read), or None."""
+    n_images = with_retries(
+        processor.glc_collection.filterBounds(inputs_region).size().getInfo,
+        label="Land cover images",
+    )
+    return None if n_images else "no land cover images over the country"
+
+
 def analyze_country(
     country, start_yr, country_shape, protected, n_workers=MAX_EE_REQUESTS
 ):
@@ -195,15 +205,9 @@ def analyze_country(
     pieces = site_chunks(country_shape)
     # Input images are read within the country and the intactness kernel's reach
     inputs_region = bounds_region(country_shape, KERNEL_RADIUS_M)
-    # Without GLC images over the region, land cover has no bands to read
-    n_glc_images = with_retries(
-        processor.glc_collection.filterBounds(inputs_region).size().getInfo,
-        label=f"{country} land cover images",
-    )
-    if not n_glc_images:
-        raise NoLandCoverError(
-            "no protected land with land cover (no land cover images over the country)"
-        )
+    reason = land_cover_drop_reason(inputs_region)
+    if reason:
+        raise NoLandCoverError(f"no protected land with land cover ({reason})")
     rasters = country_rasters(inputs_region, start_yr)
     # Masks count only protected pixels
     masks = {name: rasters[name].updateMask(protected) for name in AREA_NAMES}
