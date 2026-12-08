@@ -20,6 +20,7 @@ from absolute_effectiveness.habitat_condition import HabitatConditionAnalyzer
 from absolute_effectiveness.habitat_loss import HabitatLossAnalyzer
 from national_stats.country_cells import IUCN_ORDER, IUCN_OTHER, map_pieces, tag_images
 from sites.site_selector import bounds_region, site_chunks
+from utils.retries import with_retries
 from utils.variables import (
     ANALYSIS_END_YR,
     BIOME_ASSET_ID,
@@ -194,6 +195,15 @@ def analyze_country(
     pieces = site_chunks(country_shape)
     # Input images are read within the country and the intactness kernel's reach
     inputs_region = bounds_region(country_shape, KERNEL_RADIUS_M)
+    # Without GLC images over the region, land cover has no bands to read
+    n_glc_images = with_retries(
+        processor.glc_collection.filterBounds(inputs_region).size().getInfo,
+        label=f"{country} land cover images",
+    )
+    if not n_glc_images:
+        raise NoLandCoverError(
+            "no protected land with land cover (no land cover images over the country)"
+        )
     rasters = country_rasters(inputs_region, start_yr)
     # Masks count only protected pixels
     masks = {name: rasters[name].updateMask(protected) for name in AREA_NAMES}
