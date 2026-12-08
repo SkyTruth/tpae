@@ -78,7 +78,7 @@ N_PIECE_WORKERS = 20
 # Narrowest piece (km) map_pieces splits a too-heavy piece into
 MIN_PIECE_KM = 25
 # Table of the polygon parts of national_pa_features, with their land (km²)
-PA_PARTS_ASSET_ID = f"projects/{PROJECT}/assets/national_pa_parts"
+PA_PARTS_ASSET_ID = f"projects/{PROJECT}/assets/pa_part_sizes"
 # IUCN categories, strictest first; every other value ranks after them as IUCN_OTHER
 IUCN_ORDER = ["Ia", "Ib", "II", "III", "IV", "V", "VI"]
 IUCN_OTHER = "Not reported/assigned/applicable"
