@@ -248,68 +248,73 @@ Processing saves what these need, so they are decided after the run:
 
 ## Production pipeline
 
-Step scripts in `src/national_stats/pipeline/`, modelled on the site run's (`src/sites/`, `cells/`, `covariates/`, `matching/`, the two effectiveness scripts, `unchunker.py` and `cleaned_results.py`). Each script is a thin wrapper: it loads its inputs, calls the `national_stats` functions, saves its outputs and records drops. `notebooks/national_stats.ipynb` calls the same functions, so it stays the single-country test of the pipeline, without saving anything.
+Step scripts in `src/national_stats/pipeline/`, modelled on the site run's (`src/sites/`, `cells/`, `covariates/`, `matching/`, the two effectiveness scripts, `unchunker.py` and `cleaned_results.py`). Each script handles one country (`python src/national_stats/pipeline/<step>.py --country CRI`): it loads its inputs, calls the `national_stats` functions, saves its outputs and records drops. `notebooks/national_stats.ipynb` calls the same functions, so it stays the single-country test of the pipeline, without saving anything.
 
-### Chunks
+### Chunks and outputs
 
-- **One country per chunk:** `chunk_<n>` is the n-th geoBoundaries ADM0 country (about 220). The country is the unit of analysis, and run times are very uneven (about 100 minutes for Brazil, a few minutes for a microstate). With one country per task, reruns, failures and logs map one-to-one onto countries.
-- The chunker sorts countries by land area, largest first, so the longest countries start first if tasks start in index order.
-- Each step loops over the countries in the active group, as site steps loop over sites. Named groups work as `SITE_GROUPS` does, e.g. `"test": ["CRI", "DNK", "DEU", "BRA"]` for local runs.
+- **One country per chunk:** chunk n is the n-th geoBoundaries ADM0 country (about 220). The country is the unit of analysis, and run times are very uneven (about 100 minutes for Brazil, a few minutes for a microstate). With one country per task, reruns, failures and logs map one-to-one onto countries.
+- **Each step script handles one country** (`--country`), so there are no site groups to loop over and no `--countries` or `--retry-failed` flags. Rerunning a country means rerunning its task, and several countries are tested locally with a shell loop.
+- The chunker sorts countries by land area, largest first, so the longest countries start first if tasks start in index order. Each Cloud Run task's index maps to a country on that list.
 - Parallelism should stay low, about 3–5 tasks to start: each country already keeps about 20–30 Earth Engine requests in flight.
-- All outputs go under `gs://tpara/national/`.
+- **Outputs** go under `gs://tpara/national_run/`, with the site run's folders and file names and the country's ISO3 in place of the site group (e.g. `cells/treatment_cells_CRI.parquet`). Where the site run has a folder per group, the country's files sit in the step's folder. The paths are the `NATIONAL_*_TEMPLATE` constants in `utils/variables.py`.
+- **One file per country,** even for single-row results. Tasks run in parallel and GCS can't append, so a shared file would lose rows. The unchunker merges them.
 
 ### Scripts
 
-| Script | What it does | Calls | Writes (per group) |
-|---|---|---|---|
-| `variables.py` | Active `COUNTRY_GROUP`, `COUNTRY_GROUPS` and GCS path templates; shared constants come from `utils/variables.py` | — | — |
-| `chunker.py` | Lists the countries by land area and records the WDPA and geoBoundaries versions | site `chunker.py` structure | `chunks/country_chunks.parquet`, `chunks.json` |
-| `clean_countries.py` | Loads each boundary once (valid, polygon parts only, longitudes clamped), and saves the PA table and parent country | `load_country`, `national_pas`, `pa_table`, `parent_iso3` | `countries_{group}.parquet` + `.json`, `pa_table_{group}.parquet` |
-| `get_treatment_cells.py` | Samples by 100 km piece with 2× oversampling, then tags the cells | `sample_treatment_cells`, `tag_treatment_cells` | `treatment_cells_{group}.parquet`, `treatment_counts_{group}.csv` (n_protected, n_interior, n_target) |
-| `get_control_cells.py` | Uncapped in-country controls with the 1 km fallback, and the capped cross-border sample | `sample_control_cells` | `control_cells_{group}.parquet` |
-| `extract_cell_covariates.py` | One file per country; skips files already up to date unless `--overwrite` | `extract_country_covariates` | `cell_covariates/{group}/{ISO3}.parquet` |
-| `MDM_match_cells.py` | Matching with top-up, diagnostics, report card and the matched-cells table | `match_country_cells`, `site_diagnostics_row`, `build_report_card`, `matched_cells_table` | `matches/{group}/` (match table, cells used, matched cells), diagnostics, report card |
-| `relative_effectiveness.py` | Scores matched cells in batches of `SCORE_BATCH_SIZE`, then pair differences with the regression adjustment and one row per country | `country_rasters`, `score_matched_cells`, `scored_pairs`, `relative_row` | `relative_results_{group}.csv`, scored pairs |
-| `absolute_effectiveness.py` | The absolute row with its sums, and the tag sums | `analyze_country`, `tag_sums` | `absolute_results_{group}.csv`, `tag_sums_{group}.parquet` |
-| `unchunker.py` | Checks and merges every chunk (below) | site unchunker helpers (`chunk_paths`, `modified_time`, `stale_files`, `merge`) | `global_results/` |
-| `cleaned_results.py` | Per country: CIs with the sampling fraction, gate checks and tier; country × group rows weighted by tag-sum land | `country_summary`, `country_result`, `cell_groups`, `group_land`, `group_summaries` | `national_results.csv`, `country_group_results.csv` |
-| `aggregate_results.py` | World and group results, tier shares, covered and uncovered land, weighted SMD | `aggregate.py` | `world_results.csv`, `group_results.csv` |
+Files written are under `gs://tpara/national_run/`, shown for CRI.
 
-- Each script has `--countries` to rerun only some countries, and `--retry-failed` where it applies, and can run under `utils/timing.py`.
+| Script | What it does | Calls | Writes | Status |
+|---|---|---|---|---|
+| `chunker.py` | Lists the countries by land area and records the WDPA and geoBoundaries versions | site `chunker.py` structure | `chunks/` | to write |
+| `clean_country.py` | Loads and cleans the boundary (valid, polygon parts only, longitudes clamped), and gets the PA table and parent country | `load_country`, `national_pas`, `pa_table`, `parent_iso3` | `country_geoms/country_geoms_CRI.parquet` + `.json`, `country_geoms/pa_table_CRI.parquet` | built |
+| `get_treatment_cells.py` | Samples by 100 km piece with 2× oversampling, then tags the cells | `sample_treatment_cells`, `tag_treatment_cells` | `cells/treatment_cells_CRI.parquet`, `cells/treatment_counts_CRI.json` (n_protected, n_interior, n_target, n_drawn) | built |
+| `get_control_cells.py` | Uncapped in-country controls with the 1 km fallback, and the capped cross-border sample | `sample_control_cells` | `cells/control_cells_CRI.parquet` | built |
+| `extract_cell_covariates.py` | Rebuilds the cells with their IDs from the treatment and control files, and reads their covariates | `build_site_cells`, `extract_country_covariates` | `cell_covariates/cell_covariates_CRI.parquet` | built |
+| `MDM_match_cells.py` | Matching with top-up, diagnostics, report card and the matched-cells table | `match_country_cells`, `site_diagnostics_row`, `build_report_card`, `matched_cells_table` | `matches/`: match table, treatment table, cells used and matched cells (`*_mdm_CRI.parquet`); `match_diagnostics/diagnostics_CRI.csv`, `report_card_CRI.csv` | built |
+| `relative_effectiveness.py` | Scores matched cells in batches of `SCORE_BATCH_SIZE`, then pair differences with the regression adjustment and one row per country | `country_rasters`, `score_matched_cells`, `scored_pairs`, `relative_row` | `matches/scored_pairs_mdm_CRI.parquet`, `relative_results/relative_results_CRI.csv` | built |
+| `absolute_effectiveness.py` | The absolute row with its sums, and the tag sums | `analyze_country`, `tag_sums` | `absolute_results/absolute_results_CRI.csv`, `absolute_results/tag_sums_CRI.parquet` | built |
+| `dropped_countries.py` | Records the steps that dropped a country, and each step's dependencies (below) | `dropped_sites.failed_reason` | `country_geoms/dropped_country_CRI.csv` | built |
+| `unchunker.py` | Checks and merges every country's files (below) | site unchunker helpers (`modified_time`, `stale_files`, `merge`) | `global_results/` | to write |
+| `cleaned_results.py` | Per country: CIs with the sampling fraction, gate checks and tier; country × group rows weighted by tag-sum land | `country_summary`, `country_result`, `cell_groups`, `group_land`, `group_summaries` | `national_results.csv`, `country_group_results.csv` | to write |
+| `aggregate_results.py` | World and group results, tier shares, covered and uncovered land, weighted SMD | `aggregate.py` | `world_results.csv`, `group_results.csv` | to write |
+
+- Each step can run under `utils/timing.py`.
 - `cleaned_results.py` and `aggregate_results.py` take the gate as a parameter, so the representativeness decision (left to post-processing) doesn't mean redoing the CIs.
-- Outside `pipeline/`, `analyze_country` should split heavy pieces with `map_pieces`, as `tag_sums` does.
+- Outside `pipeline/`, `analyze_country` splits heavy pieces with `map_pieces`, as `tag_sums` does, and `country_features` gives each step the boundary in Earth Engine without downloading it.
 
 ### Two tracks and dropped countries
 
 ```
-clean_countries ─┬─ treatment → controls → covariates → matching → relative
-                 └─ absolute (+ tag sums)
+clean_country ─┬─ treatment → controls → covariates → matching → relative
+               └─ absolute (+ tag sums)
 ```
 
 - In the site run, a site dropped at any step gets no results, and the rungs of `dropped_sites.py` are a straight line. Here every cleaned country gets absolute results, and a country that fails a relative step becomes absolute-only, not dropped.
-- `pipeline/dropped_countries.py` states each step's dependencies. Recording a step clears only the steps that build on it, and absolute skips only countries dropped at cleaning. It reuses the table format and helpers of `dropped_sites.py` (`read_dropped`, `failed_reason`, `reason_kind`).
+- `pipeline/dropped_countries.py` keeps the site run's table (country, step, reason), one file per country, and states each step's dependencies (`DEPENDS_ON`). A step skips a country dropped at any step it depends on, so absolute skips only countries dropped at cleaning. Recording a step clears the records of the steps that depend on it.
+- Steps for one country share its file, so they must not run at the same time. Step jobs run one after another, so they don't.
+- A step that drops a country deletes its own outputs from an earlier run, so later steps can't read them. The treatment counts, match diagnostics and report card are kept, as the record of why.
 - Reasons a country leaves a track:
-  - **cleaning:** no protected land, so no results;
+  - **cleaning:** no PAs, so no results;
   - **relative track:** the `relative_drop_reason` rules (too few interior, control, kept or matched cells), so absolute-only;
-  - **absolute:** no protected land with land cover, so no results;
-  - **errors** such as timeouts, recorded as failures and rerun with `--retry-failed`.
+  - **absolute:** no protected land with land cover (`NoLandCoverError`), so no results;
+  - **errors** such as timeouts, recorded as "failed: …" with the script exiting non-zero. Rerunning the country's task retries it.
 
 ### Unchunking
 
-The national `unchunker.py` keeps the site version's checks, fitted to the two tracks. For every chunk it checks that:
-- every country is cleaned or dropped at cleaning;
-- every cleaned country has an absolute row and tag sums, or is dropped at absolute;
-- every country not dropped from the relative track has a relative row, diagnostics, a report card and scored pairs; a row with an error that isn't recorded as a drop means a step was interrupted;
-- each chunk holds only its own countries;
+The national `unchunker.py` keeps the site version's checks, fitted to one country per chunk and the two tracks. For every country it checks that:
+- it is cleaned, or dropped at cleaning;
+- if cleaned, it has an absolute row and tag sums, or is dropped at absolute;
+- if not dropped from the relative track, it has a relative row, diagnostics, a report card and scored pairs;
+- no step has neither its outputs nor a drop record, which means the step was interrupted (e.g. a task killed before it could record a failure);
 - each file is newer than its inputs;
-- every chunk used the same WDPA and geoBoundaries versions.
+- every country used the same WDPA and geoBoundaries versions.
 
-Nothing is written if a check fails, and `--allow-partial` merges what exists while the run is in progress. It merges into `gs://tpara/national/global_results/`:
+Nothing is written if a check fails, and `--allow-partial` merges what exists while the run is in progress. It merges into `gs://tpara/national_run/global_results/`:
 - absolute and relative results, diagnostics, report card and treatment counts, one row per country, and the PA tables;
 - the tag sums of every country, with a country column;
-- `dropped_countries.csv` and `summary.json`.
+- every country's dropped steps (`dropped_countries.csv`) and `summary.json`.
 
-Per-country files (cells, covariates, match outputs, scored pairs) stay in their folders, and `cleaned_results.py` reads them country by country, as the site version does with `load_site`.
+Per-country files (cells, covariates, match tables, scored pairs) stay in their folders, and `cleaned_results.py` reads them country by country, as the site version does with `load_site`.
 
 ### Differences from the site run
 
@@ -331,6 +336,6 @@ Per-country files (cells, covariates, match outputs, scored pairs) stay in their
 ## To Do
 
 1. **Countries that cross the antimeridian** (RUS, USA, FJI, KIR, NZL): their bounding boxes span the globe, which affects the pieces and the cross-border control region. The site run had failures there.
-2. Write the production run over all countries, as the step scripts in Production pipeline, through `unchunker.py`. It saves per country the cells with their tags, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), and area and intactness sums (national and per tag code).
+2. Write `chunker.py` and `unchunker.py` for the production run over all countries. The core steps (`clean_country.py` through `absolute_effectiveness.py`) are written and save per country the cells with their tags, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), and area and intactness sums (national and per tag code).
 3. Write `cleaned_results.py`, which adds CIs, gate checks and tiers and the `country_summary` rows (country and country × group, including the unweighted mean loss difference for avoided loss), and `aggregate_results.py` for the aggregation.
-4. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA). Then on edge cases: RUS, a microstate, and GRL (protected areas but no land in the Hansen mask).
+4. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA). Then on edge cases: RUS, a microstate, GRL (protected areas but no land in the Hansen mask), SYC (absolute-only, then no protected land with land cover) and WSM (no interior cells).
