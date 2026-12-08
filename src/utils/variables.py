@@ -686,6 +686,11 @@ GLOBAL_RESULTS_PREFIX = f"gs://{GCS_BUCKET}/global_results/"
 # National run (src/national_stats/pipeline/): one country per run; each _TEMPLATE takes
 # the country's ISO3 as {country}
 NATIONAL_RUN_PREFIX = f"gs://{GCS_BUCKET}/national_run/"
+# chunker.py: every country and its chunk (one per chunk), and the last chunk index
+NATIONAL_CHUNKS = f"{NATIONAL_RUN_PREFIX}chunks/country_chunks.parquet"
+NATIONAL_CHUNKS_META = f"{NATIONAL_RUN_PREFIX}chunks/chunks.json"
+# unchunker.py: every country's tables merged, with dropped steps and a summary
+NATIONAL_GLOBAL_RESULTS_PREFIX = f"{NATIONAL_RUN_PREFIX}global_results/"
 # clean_country.py: cleaned boundary, JSON summary of the run, and PA attributes
 NATIONAL_COUNTRY_GEOMS_TEMPLATE = (
     f"{NATIONAL_RUN_PREFIX}country_geoms/country_geoms_{{country}}.parquet"
