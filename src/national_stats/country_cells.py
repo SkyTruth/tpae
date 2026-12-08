@@ -100,13 +100,19 @@ PA_COLUMNS = [
 ]
 
 
+def country_features(iso3):
+    """A country's features in COUNTRY_BOUNDARIES_ASSET_ID (server side); their
+    geometry() is the country's Earth Engine geometry, without downloading it."""
+    return ee.FeatureCollection(COUNTRY_BOUNDARIES_ASSET_ID).filter(
+        ee.Filter.eq(COUNTRY_ISO3_PROPERTY, iso3)
+    )
+
+
 def load_country(iso3):
     """A country's boundary: (Earth Engine geometry, shapely geometry in EPSG:4326).
     The shapely geometry is cleaned as sites are (clean_sites.polygonal_part):
     longitudes clamped to ±180, repaired, and only its polygon parts kept."""
-    country_fc = ee.FeatureCollection(COUNTRY_BOUNDARIES_ASSET_ID).filter(
-        ee.Filter.eq(COUNTRY_ISO3_PROPERTY, iso3)
-    )
+    country_fc = country_features(iso3)
     country_gdf = with_retries(
         ee.data.computeFeatures,
         {"expression": country_fc, "fileFormat": "GEOPANDAS_GEODATAFRAME"},

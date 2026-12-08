@@ -4,8 +4,6 @@ results absolute_effectiveness.py computes for a site, for every PA pixel in the
 country, reduced over the country in grid pieces (site_chunks).
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
-
 import ee
 import numpy as np
 import pandas as pd
@@ -22,7 +20,6 @@ from absolute_effectiveness.habitat_condition import HabitatConditionAnalyzer
 from absolute_effectiveness.habitat_loss import HabitatLossAnalyzer
 from national_stats.country_cells import IUCN_ORDER, IUCN_OTHER, map_pieces, tag_images
 from sites.site_selector import bounds_region, site_chunks
-from utils.retries import with_retries
 from utils.variables import (
     ANALYSIS_END_YR,
     BIOME_ASSET_ID,
@@ -185,8 +182,9 @@ def analyze_country(
 
     country_shape: the country's shapely geometry (EPSG:4326), cut into site_chunks
     pieces; protected: 0/1 protected land image (country_cells.protected_land). Two
-    requests per piece (areas and intactness), n_workers at a time. Raises ValueError
-    if no protected land has land cover.
+    requests per piece (areas and intactness), n_workers pieces at a time; a piece too
+    heavy to finish is split (map_pieces). Raises ValueError if no protected land has
+    land cover.
     """
     row = {"country": country, "start_year": start_yr, "end_year": ANALYSIS_END_YR}
     pieces = site_chunks(country_shape)
@@ -195,45 +193,21 @@ def analyze_country(
     rasters = country_rasters(inputs_region, start_yr)
     # Masks count only protected pixels
     masks = {name: rasters[name].updateMask(protected) for name in AREA_NAMES}
+    intactness = rasters["intactness"].updateMask(protected)
 
-    def piece_areas(piece):
-        return loss_analyzer.sum_areas_by_group_km2(
-            (ee.FeatureCollection(piece), piece), masks, rasters["group"]
+    def piece_sums(piece):
+        return (
+            loss_analyzer.sum_areas_by_group_km2(
+                (ee.FeatureCollection(piece), piece), masks, rasters["group"]
+            ),
+            condition_analyzer.intactness_sums(intactness, piece),
         )
 
-    def piece_intactness(piece):
-        return condition_analyzer.intactness_sums(
-            rasters["intactness"].updateMask(protected), piece
-        )
+    print(f"{country}: {len(pieces)} piece(s), {n_workers} at a time")
+    results = map_pieces(piece_sums, pieces, "Piece", n_workers)
+    intactness_sums = [sums for _, sums in results]
 
-    jobs = [
-        (fn, i) for i in range(len(pieces)) for fn in (piece_areas, piece_intactness)
-    ]
-    print(
-        f"{country}: {len(pieces)} piece(s), {len(jobs)} requests, "
-        f"{n_workers} at a time"
-    )
-    piece_groups, intactness_sums = [], []
-    executor = ThreadPoolExecutor(max_workers=n_workers)
-    try:
-        futures = {
-            executor.submit(
-                with_retries, fn, pieces[i], label=f"Piece {i} ({fn.__name__})"
-            ): fn
-            for fn, i in jobs
-        }
-        for n_done, future in enumerate(as_completed(futures), start=1):
-            if futures[future] is piece_areas:
-                piece_groups.append(future.result())
-            else:
-                intactness_sums.append(future.result())
-            if n_done % 10 == 0 or n_done == len(jobs):
-                print(f"  {n_done}/{len(jobs)} requests done")
-    finally:
-        # Stop unstarted requests if one failed or was interrupted
-        executor.shutdown(cancel_futures=True)
-
-    groups = merge_groups(piece_groups)
+    groups = merge_groups([areas for areas, _ in results])
     if not sum(group["land"] for group in groups.values()):
         no_cover = sum(group["no_land_cover"] for group in groups.values())
         raise ValueError(
