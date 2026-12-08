@@ -713,7 +713,7 @@ NATIONAL_CONTROL_CELLS_TEMPLATE = (
 )
 # extract_cell_covariates.py
 NATIONAL_CELL_COVARIATES_TEMPLATE = (
-    f"{NATIONAL_RUN_PREFIX}cell_covariates/{{country}}.parquet"
+    f"{NATIONAL_RUN_PREFIX}cell_covariates/cell_covariates_{{country}}.parquet"
 )
 # MDM_match_cells.py: match table, treatment table, cells used and matched cells
 NATIONAL_MATCH_TABLE_TEMPLATE = (
