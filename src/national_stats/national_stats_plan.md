@@ -41,29 +41,29 @@ As built in `country_cells.py` and `notebooks/national_stats.ipynb`:
 ## Cells and matching
 
 - **Treatment cells:** a random sample of 1 km land cells fully inside the protected land (checked at 50 m) whose centers are in the country. The sample is proportional to the country's protected land, with a floor (see *Treatment sample size*).
-- **PA attributes on treatment cells (to add).** Before dissolving, tag each treatment cell with:
+- **PA attributes on treatment cells.** Before dissolving, tag each treatment cell with:
   - IUCN category: where PAs overlap, the strictest (Ia > Ib > II > III > IV > V > VI > not reported/assigned/applicable);
-  - designation year: where PAs overlap, the earliest; "before 2018, unknown" on land dated only by the 2017 snapshot;
-  - PA size class: from the land of the largest intersecting PA polygon part, among the PAs listed under *Protected land*, so a small PA inside a larger one takes the larger size.
+  - Designation year: where PAs overlap, the earliest; "before 2018, unknown" on land dated only by the 2017 snapshot;
+  - PA size: from the land of the largest intersecting PA polygon part, among the PAs listed under *Protected land*, so a small PA inside a larger one takes the larger size.
     - Size is by polygon part, not summed by SITE_ID or by feature, because a site's parcels, and a feature's, are often disconnected. Sweden's "Strictly protected" feature has 53,658 km² of land in parcels spread across the country. The control mask's soft rule sizes the same way.
     - A part's land is its area times its feature's land share (GIS_AREA − GIS_M_AREA over GIS_AREA).
     - The parts are saved once per WDPA release as a table asset (`national_pa_parts`, from `country_cells.export_pa_parts`). Each cell takes the most land of a part over its 50 m pixels (`reduceToImage` with a max reducer).
-    - Cells record the land in km² (`largest_part_km2`). Class boundaries are set in post-processing;
-  - parent country (PRNT_ISO3) of the country's own PAs, so territory results can also be combined by sovereign country (e.g. Greenland with Denmark).
+    - Cells record the land in km² (`largest_part_km2`). Size classes are set in post-processing;
+  - Parent country (PRNT_ISO3) of the country's own PAs, so territory results can also be combined by sovereign country (e.g. Greenland with Denmark).
 
-  Matching ignores the tags. They are used only to break results down by group (see *Aggregation*).
-- **Control cells:** land anywhere in the country, with no 200 km limit, read from the control mask (below).
+  Matching ignores the tags. They are used only to break results down by group during post-processing data analysis (see *Aggregation*).
+- **Control cells:** land anywhere in the country (no site-level buffer zones), read from the control mask (below).
   - They are sampled on the 3 km grid, or on the 1 km grid where the 3 km grid can't supply the controls requested (`calc_n_control_samples`).
   - Small countries need the finer grid. On the 3 km grid, all of Costa Rica's land gives only about 5,700 points, against 8,000 requested at the floor.
-  - Denser controls don't overstate precision, because the SE sums control cells within 10 km blocks, as it does treatment cells. Clustered matched controls widen the CI instead.
-- **Cross-border fallback.** A cross-border result with a warning flag is better than no result.
+  - Denser controls don't overstate precision, because the SE accounts for spatial autocorrelation by summing control cells within 10 km blocks, as with treatment cells. Clustered matched controls widen the CI instead. In other words, results on the 1km grid are less certain but still transparently reported.
+- **Cross-border fallback.** A cross-border result with a warning flag is better than no result at all.
   - A second control sample is drawn from land in neighbouring countries within 200 km of the border, as at site level. It is added to the in-country sample, so in-country control density doesn't drop.
   - The matching waterfall uses it only for treatment cells with no in-caliper control of the same biome in their own country, through the ecoregion and biome pools, which ignore country.
   - A country with any cross-border pairs gets a warning flag and reports its cross-border share (`calc_cross_border_share`).
   - Countries with no land neighbours within 200 km, such as many islands, get no fallback.
 - **Covariates and matching:** the site-level covariates and Mahalanobis matching. Exact strata are country × ecoregion, with the same fallbacks (country × biome, ecoregion, biome), which keeps controls local within large countries.
 
-## Treatment sample size (to do)
+## Treatment sample size
 
 **Each country's sample is proportional to its protected land, with a floor:**
 
@@ -71,7 +71,7 @@ n_c = min(all of the country's cells, max(m, f × A_c))
 
 where A_c is the country's protected land (km²), f is one global sampling rate (cells per km²), and m is the minimum sample per country.
 
-**Why not `calc_n_treatment`:**
+**Why not Yamane's formula (which is used for site-level TPARA):**
 - Yamane's formula (e = 0.05, floor 200) gives about 290 cells at 1,000 km² of protected land, 370 at 5,000 km², and never more than 400, so every country gets about the same sample.
 - Its e is a ±5% margin on a 50/50 proportion, unrelated to the scores' variance or δ.
 
@@ -99,19 +99,19 @@ where A_c is the country's protected land (km²), f is one global sampling rate 
 - **The floor and the rate are in matched cells.** Twice the target is drawn, in random order, so any first n cells are a random sample. Matching uses the first n_c. If fewer than n_c match, it matches once more with the first n_c ÷ (first match coverage) cells, up to all those drawn (`match_country_cells`).
 - **Cells are counted and sampled by 100 km piece,** each piece's share in proportion to its interior cells, so large countries don't time out.
 - **Cross-border controls** keep the 4,000–10,000 range, since they're only a fallback. Only in-country controls lose the cap.
-- **CIs:** the finite population correction needs each country's sampling fraction (treatment cells used ÷ interior cells). `relative_uncertainty.py` gets it by inverting `calc_n_treatment`, so the national CI script must pass it directly (implementation step 7).
+- **CIs:** the finite population correction needs each country's sampling fraction (treatment cells used ÷ interior cells). The site-level run neglected to save the total population size of interior cells for calculating sampling fraction, so the national run fixes this.
 
-**Tested at full size on BRA** (target 5,073; first mask export). The site run never matched more than 400 treatment cells per site, so this checked the solver at national size.
+**Tested at full size on BRA** (target 5,073; first mask export). The site run never matched more than 400 treatment cells per site, so this checked the match solver at national size.
 - 975 pieces. Treatment sampling took 230 s, controls 101 s (50,730 in the country and 10,000 across the border, both on the 3 km grid), covariates 15 s, and matching 9 s for both passes.
-- 5,028 of the first 5,073 cells matched; the top-up to 5,119 cells matched 5,074.
+- Matching the first 5,073 cells drawn (the target) matched 5,028 (99.1%), 45 short. The top-up matched again with the first 5,119 cells (5,073 ÷ 0.991), and 5,074 matched, reaching the target.
 - Match coverage was 99%, every covariate SMD ≤ 0.105, matched against all treatment cells SMD 0.017, and 1.6% of pairs cross-border.
 
-## Control mask (to do)
+## Control mask
 
 **Why it must change:**
-- Painting PAs and OECMs in every request is too slow where they are dense.
-- Painting on the 3 km grid misses small PAs that contain no pixel center.
-- A strict 10 km rule around every PA leaves almost no control land in much of Europe. With the current global mask (`control_mask_1km`), the share of land cells far enough from PAs is:
+- Painting a new control mask from PAs in every request is too slow where PAs are dense.
+- Painting on the 3 km grid misses small PAs that contain no pixel center. Thus, some "unprotected" cells actually contain protected land.
+- A strict 10 km rule around every PA, no matter how small, leaves almost no control land in much of Europe (where PAs are small and dense). With the current global mask (`control_mask_1km`), the share of land cells far enough from PAs is:
   - 0.0% in GBR, BEL, DNK, CZE and CHE;
   - 0.1% in DEU and FIN;
   - 0.2% in SWE and AUT;
@@ -119,23 +119,14 @@ where A_c is the country's protected land (km²), f is one global sampling rate 
   - 3.5% in ESP;
   - 5.1% in FRA.
 
-**New rule:**
-- **Hard:** no control cell contains any protected land. This applies to every PA and OECM in all realms, except UNESCO-MAB Biosphere Reserve PAs.
-- **Soft:** control cells are at least 10 km from PA and OECM polygon parts with at least 100 km² of land. Smaller ones only need to be outside the cell.
-  - A part's land is its area times its feature's land share (GIS_AREA − GIS_M_AREA over GIS_AREA).
-  - Size is by part, not by feature, because some features are many small parcels spread across a country. Sweden's "Strictly protected" feature (SITE_ID 555773377) has 53,658 km² of land in parcels all over the country. Sized by feature, every parcel kept a 10 km buffer and only 0.4% of Sweden's land was eligible.
+**New control sampling rules:**
+- No control cell may contain any protected land. This applies to every PA and OECM in all realms, except UNESCO-MAB Biosphere Reserves.
+- Control cells must be at least 10 km from large PAs (PA and OECM polygon parts with at least 100 km² of land). Control cells can be any distance from smaller PAs.
+  - A part's land is its area times its feature's land share ((GIS_AREA − GIS_M_AREA) / GIS_AREA).
+  - Size is by polygon part, not by feature, because some PAs are multipart features in the form of many small disconnected parcels. (e.g. Sweden's "Strictly protected" feature (SITE_ID 555773377) has 53,658 km² of land in little parcels all over the country).
   - The threshold was chosen in `control_mask_threshold.ipynb`, which sized by feature.
   - Features of at least 100 km² hold 94% of the world's PA and OECM land, so most protected land keeps its buffer. Where PAs are small, much less does: 10% in Belgium, 26% in Switzerland and 42% in Germany.
   - 100 km² leaves 11–24% of land eligible as control in the European countries measured, Costa Rica and Japan. A 10 km² threshold would leave 3–15%.
-- **Denmark keeps the hard rule and relies on the cross-border fallback.**
-  - Its "§3 protected habitats" are 392 features, one per municipality, covering every lake, bog, stream, heath and meadow. They put protected land in almost every 1 km cell, so only 15 of Denmark's 42,302 land cells pass the hard rule.
-  - Allowing a small protected share in control cells would loosen the rule in every country and still fail many Danish cells. So Denmark's controls come mostly from northern Germany.
-  - No §3 part reaches 100 km², so §3 habitats don't trigger the soft rule.
-  - Tested with sampling and matching only (mask sized by part):
-    - Only 1,208 of Denmark's 6,887 protected land cells are interior, so all of them were drawn.
-    - It has 12 in-country controls and 8,000 cross-border: Sweden 3,962, Norway 2,108, Germany 1,454 and Poland 408.
-    - After the top-up, 402 of 978 cells matched (41%). 86% of pairs are cross-border, and every covariate SMD ≤ 0.186.
-    - It fails the representativeness gate (matched against all treatment cells SMD 0.474), so it would be absolute-only.
 - **Duplicate features.** The Earth Engine WDPA holds Danish and Swedish features 2–6 times with the same SITE_ID. Painting is unaffected, but sums of GIS_AREA over features are inflated there.
 
 **Build:**
@@ -144,8 +135,6 @@ where A_c is the country's protected land (km²), f is one global sampling rate 
 - `country_cells.control_land_image` reads the asset through `load_control_mask` instead of painting.
 
 ## Scores, uncertainty and tiers
-
-Everything below is as in `data_analysis_plan.md`:
 
 - **Absolute condition and loss** are computed over every PA pixel in the country (`country_absolute.py`, in 100 km pieces).
 - **Land cover gaps:** GLC-FCS30D has no data over some islands that the Hansen land mask counts as land. Absolute results and tag sums count only land with land cover in the start and end years; the rest is saved as `no_land_cover_km2`, and a country with none gets no results.
@@ -169,11 +158,7 @@ Everything below is as in `data_analysis_plan.md`:
   - Relative loss is N/A below 5 effective loss pairs.
 - **Tiers** come from `tiers.site_tiers` with `cleaned_results.RULES`.
 
-`tiers.py`, `relative_uncertainty.py` and `cleaned_results.py` are on `data_analysis`, which isn't merged into `main` or this branch yet, so merge it first.
-
 ## Development checks
-
-For each country, during development:
 
 - **Control land:** its share of land eligible as control under the new mask, and whether the 3 km or 1 km grid can supply the requested controls (`control_land_by_country.ipynb`, every country, mask sized by part).
   - The 3 km grid is enough in 90 countries, which hold 94% of the world's protected land. 53 countries (5%) need the 1 km grid.
@@ -184,20 +169,11 @@ For each country, during development:
   - cross-border pairs rose from 18% to 23%, and mean control reuse from 2.0 to 2.9;
   - every covariate stayed balanced, but the largest |SMD| rose from 0.181 to 0.200, and the representativeness SMD from 0.41 to 0.51;
   - the relative condition CI was 15% wider and the relative loss CI 2.2 times as wide. Relative loss rose from 0.14 to 0.34 percentage points per year, with fewer controls each carrying more weight.
-- **Matching:** match coverage, representativeness and balance.
-- **Cross-border use:** which countries use the cross-border fallback, and for what share of pairs. Countries that still fail the gate get absolute results only.
 - **Run time:**
   - Counting interior cells over a whole large country times out (Indonesia, even with dated PAs only). Counted in 100 km pieces, it takes about 1 minute, so treatment cells are counted and sampled by piece (implementation step 5).
   - With pieces, treatment sampling took 93 s for IDN and 230 s for BRA, but 33 minutes for DEU, where dense overlapping PAs are painted at 50 m for the interior check.
   - Absolute effectiveness takes two requests per 100 km piece. Indonesia's 930 requests, 30 at a time, took 10–13 minutes. There were 228 "too many concurrent aggregations" retries across two runs, each waiting 30–120 s. Check whether about 20 requests at a time is faster.
-- **CRI test:** the earlier tests matched 43% (before the MAB exclusion) and 52% (strict mask) of treatment cells. With the new mask (first export, sized by feature) and the cross-border sample:
-  - all 4,000 in-country controls came from the 1 km grid, and the cross-border ones (Nicaragua, Panama) from the 3 km grid;
-  - 78.5% of treatment cells matched, 17% of pairs cross-border, and every covariate SMD ≤ 0.191;
-  - the report card says Caution: cross-border pairs are over 10%, and matched treatment cells differ from all treatment cells (SMD 0.444).
-- **CRI with step 5** (target 800, top-up, first mask export): 798 matched of 979 cells used, and the sampling fraction is 0.090.
-  - Relative condition is 0.047, 90% CI 0.027–0.067. Relative loss is 0.15 percentage points per year, CI 0.07–0.23. Both CIs are above 0.
-  - It fails the representativeness gate: matched against all treatment cells, the SMD is 0.406. So it is absolute-only, tier 3 (Highly Effective).
-- **Regression adjustment** (CRI, DNK, DEU, BRA): no covariate comes near the fix's threshold. The lowest SD ratio (matched controls over all matched cells) is 0.79 (DNK, ag_suitability), against under 0.003 at the site run's impossible-score sites. So the fix leaves every adjusted difference unchanged. The adjustment lowers relative condition by 0.7–2.2 SE in all four countries, and moves relative loss by under 0.5 SE.
+- **Regression adjustment** (CRI, DNK, DEU, BRA): no covariate comes near the fix's threshold. The lowest SD ratio (matched controls over all matched cells) is 0.79 (DNK, ag_suitability), against under 0.003 at the site run's impossible-score sites. So the fix leaves every adjusted difference unchanged and is just a safeguard. The adjustment lowers relative condition by 0.7–2.2 SE in all four countries, and moves relative loss by under 0.5 SE.
 
 ## Aggregation
 
@@ -258,7 +234,7 @@ For each country, during development:
 
 ## Not in this version
 
-- **Starting habitat as a matching covariate, or a change-based condition score.** At site level, relative condition mostly reflects the starting-habitat gap between PA cells and their controls (`data_analysis_plan.md`, open item 3), and national results will too. This is deferred to a later model version to stay consistent with the site-level run.
+- **Starting habitat as a matching covariate, or a change-based condition score.** At site level, relative condition mostly reflects the starting-habitat gap between PA cells and their controls, and national results will too. This is deferred to a later model version to stay consistent with the site-level run.
 - **Land first protected in 2018 or later**, which would need start-year pseudo-sites.
 - **OECMs as protected land.** OECMs are used only in the control mask.
 - **Size class from contiguous protected area** (adjacent PAs merged). It would capture ecological size better where small PAs adjoin, but it's too expensive to compute.
@@ -270,14 +246,91 @@ Processing saves what these need, so they are decided after the run:
 1. **PA size class boundaries.** Cells save the land of their largest polygon part, and the tag sums save size in bins a tenth of a power of ten wide.
 2. **The representativeness gate for national results.** CRI (SMD 0.406) and DNK (0.474) fail it and would be absolute-only; BRA passes (0.017). Processing saves the diagnostics and relative CIs of every country.
 
-## Implementation order
+## Production pipeline
 
-1. Merge `data_analysis` into `national_stats`.
-2. Add land dated by the 2017 snapshot to `country_cells.national_pas` and `protected_land` (measured and decided in `status_yr_zero.ipynb`).
-3. Re-export the control mask with the 100 km² rule, sized by polygon part, and switch `country_cells` to read it. Add the 1 km control grid fallback and the cross-border control sample.
-4. Tag treatment cells with PA attributes, with size from the `national_pa_parts` table.
-5. Replace `calc_n_treatment` in `country_cells` with the floor-plus-rate rule (m = 800, one cell per 500 km²), and lift the control cap for countries above the floor. Count and sample treatment cells by 100 km piece in `sample_treatment_cells`, with each piece's share of the sample proportional to its interior cells.
-6. Write a production run over all countries. It saves per country the cells with their tags, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), area and intactness sums (national and per tag code), and the `country_summary` rows (country and country × group), which include the unweighted mean loss difference for avoided loss.
-7. Write a script that adds CIs and tiers, like `cleaned_results.py`, and one for the aggregation.
-8. Fix the regression adjustment, shared with the site-level run (`data_analysis_plan.md`, open item 1), and check it on the test countries. Done: a covariate gets no slope if its SD among the matched controls is under 1% of its SD among all matched cells (`REG_ADJ_MIN_SD_RATIO`, `relative_scores.slope_covariates`). The impossible-score check stays in the gate.
-9. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA).
+Step scripts in `src/national_stats/pipeline/`, modelled on the site run's (`src/sites/`, `cells/`, `covariates/`, `matching/`, the two effectiveness scripts, `unchunker.py` and `cleaned_results.py`). Each script is a thin wrapper: it loads its inputs, calls the `national_stats` functions, saves its outputs and records drops. `notebooks/national_stats.ipynb` calls the same functions, so it stays the single-country test of the pipeline, without saving anything.
+
+### Chunks
+
+- **One country per chunk:** `chunk_<n>` is the n-th geoBoundaries ADM0 country (about 220). The country is the unit of analysis, and run times are very uneven (about 100 minutes for Brazil, a few minutes for a microstate). With one country per task, reruns, failures and logs map one-to-one onto countries.
+- The chunker sorts countries by land area, largest first, so the longest countries start first if tasks start in index order.
+- Each step loops over the countries in the active group, as site steps loop over sites. Named groups work as `SITE_GROUPS` does, e.g. `"test": ["CRI", "DNK", "DEU", "BRA"]` for local runs.
+- Parallelism should stay low, about 3–5 tasks to start: each country already keeps about 20–30 Earth Engine requests in flight.
+- All outputs go under `gs://tpara/national/`.
+
+### Scripts
+
+| Script | What it does | Calls | Writes (per group) |
+|---|---|---|---|
+| `variables.py` | Active `COUNTRY_GROUP`, `COUNTRY_GROUPS` and GCS path templates; shared constants come from `utils/variables.py` | — | — |
+| `chunker.py` | Lists the countries by land area and records the WDPA and geoBoundaries versions | site `chunker.py` structure | `chunks/country_chunks.parquet`, `chunks.json` |
+| `clean_countries.py` | Loads each boundary once (valid, polygon parts only, longitudes clamped), and saves the PA table and parent country | `load_country`, `national_pas`, `pa_table`, `parent_iso3` | `countries_{group}.parquet` + `.json`, `pa_table_{group}.parquet` |
+| `get_treatment_cells.py` | Samples by 100 km piece with 2× oversampling, then tags the cells | `sample_treatment_cells`, `tag_treatment_cells` | `treatment_cells_{group}.parquet`, `treatment_counts_{group}.csv` (n_protected, n_interior, n_target) |
+| `get_control_cells.py` | Uncapped in-country controls with the 1 km fallback, and the capped cross-border sample | `sample_control_cells` | `control_cells_{group}.parquet` |
+| `extract_cell_covariates.py` | One file per country; skips files already up to date unless `--overwrite` | `extract_country_covariates` | `cell_covariates/{group}/{ISO3}.parquet` |
+| `MDM_match_cells.py` | Matching with top-up, diagnostics, report card and the matched-cells table | `match_country_cells`, `site_diagnostics_row`, `build_report_card`, `matched_cells_table` | `matches/{group}/` (match table, cells used, matched cells), diagnostics, report card |
+| `relative_effectiveness.py` | Scores matched cells in batches of `SCORE_BATCH_SIZE`, then pair differences with the regression adjustment and one row per country | `country_rasters`, `score_matched_cells`, `scored_pairs`, `relative_row` | `relative_results_{group}.csv`, scored pairs |
+| `absolute_effectiveness.py` | The absolute row with its sums, and the tag sums | `analyze_country`, `tag_sums` | `absolute_results_{group}.csv`, `tag_sums_{group}.parquet` |
+| `unchunker.py` | Checks and merges every chunk (below) | site unchunker helpers (`chunk_paths`, `modified_time`, `stale_files`, `merge`) | `global_results/` |
+| `cleaned_results.py` | Per country: CIs with the sampling fraction, gate checks and tier; country × group rows weighted by tag-sum land | `country_summary`, `country_result`, `cell_groups`, `group_land`, `group_summaries` | `national_results.csv`, `country_group_results.csv` |
+| `aggregate_results.py` | World and group results, tier shares, covered and uncovered land, weighted SMD | `aggregate.py` | `world_results.csv`, `group_results.csv` |
+
+- Each script has `--countries` to rerun only some countries, and `--retry-failed` where it applies, and can run under `utils/timing.py`.
+- `cleaned_results.py` and `aggregate_results.py` take the gate as a parameter, so the representativeness decision (left to post-processing) doesn't mean redoing the CIs.
+- Outside `pipeline/`, `analyze_country` should split heavy pieces with `map_pieces`, as `tag_sums` does.
+
+### Two tracks and dropped countries
+
+```
+clean_countries ─┬─ treatment → controls → covariates → matching → relative
+                 └─ absolute (+ tag sums)
+```
+
+- In the site run, a site dropped at any step gets no results, and the rungs of `dropped_sites.py` are a straight line. Here every cleaned country gets absolute results, and a country that fails a relative step becomes absolute-only, not dropped.
+- `pipeline/dropped_countries.py` states each step's dependencies. Recording a step clears only the steps that build on it, and absolute skips only countries dropped at cleaning. It reuses the table format and helpers of `dropped_sites.py` (`read_dropped`, `failed_reason`, `reason_kind`).
+- Reasons a country leaves a track:
+  - **cleaning:** no protected land, so no results;
+  - **relative track:** the `relative_drop_reason` rules (too few interior, control, kept or matched cells), so absolute-only;
+  - **absolute:** no protected land with land cover, so no results;
+  - **errors** such as timeouts, recorded as failures and rerun with `--retry-failed`.
+
+### Unchunking
+
+The national `unchunker.py` keeps the site version's checks, fitted to the two tracks. For every chunk it checks that:
+- every country is cleaned or dropped at cleaning;
+- every cleaned country has an absolute row and tag sums, or is dropped at absolute;
+- every country not dropped from the relative track has a relative row, diagnostics, a report card and scored pairs; a row with an error that isn't recorded as a drop means a step was interrupted;
+- each chunk holds only its own countries;
+- each file is newer than its inputs;
+- every chunk used the same WDPA and geoBoundaries versions.
+
+Nothing is written if a check fails, and `--allow-partial` merges what exists while the run is in progress. It merges into `gs://tpara/national/global_results/`:
+- absolute and relative results, diagnostics, report card and treatment counts, one row per country, and the PA tables;
+- the tag sums of every country, with a country column;
+- `dropped_countries.csv` and `summary.json`.
+
+Per-country files (cells, covariates, match outputs, scored pairs) stay in their folders, and `cleaned_results.py` reads them country by country, as the site version does with `load_site`.
+
+### Differences from the site run
+
+- **Not carried over:**
+  - per-site eligibility (`MIN_GIS_AREA`), dissolving and simplifying sites, and packing chunks by size;
+  - the per-site treatment grid and Yamane sample size;
+  - the 10–200 km control rings, painting PAs and OECMs on the fly, and the in-country control cap;
+  - running many sites at once. Here it's one country at a time, with parallel requests by 100 km piece.
+- **Added:**
+  - protected land dated with the 2017 snapshot;
+  - treatment cell tags, the tag-code image and the tag sums;
+  - the area and intactness sums in the absolute row, and land cover gaps left out (`no_land_cover_km2`);
+  - 2× oversampling with top-up, and the sampling fraction;
+  - the precomputed control mask, the 1 km fallback and cross-border controls;
+  - splitting pieces that time out (`map_pieces`);
+  - the independent absolute track;
+  - country × group summaries and aggregation.
+
+## To Do
+
+1. **Countries that cross the antimeridian** (RUS, USA, FJI, KIR, NZL): their bounding boxes span the globe, which affects the pieces and the cross-border control region. The site run had failures there.
+2. Write the production run over all countries, as the step scripts in Production pipeline, through `unchunker.py`. It saves per country the cells with their tags, matched pairs, absolute and relative rows, diagnostics (including the cross-border flag), and area and intactness sums (national and per tag code).
+3. Write `cleaned_results.py`, which adds CIs, gate checks and tiers and the `country_summary` rows (country and country × group, including the unweighted mean loss difference for avoided loss), and `aggregate_results.py` for the aggregation.
+4. Test on a few countries before running all of them. Use CRI, a country with high PA coverage (e.g. DEU or GBR), and a large country (e.g. BRA). Then on edge cases: RUS, a microstate, and GRL (protected areas but no land in the Hansen mask).
