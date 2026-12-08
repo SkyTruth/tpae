@@ -13,6 +13,7 @@ clears the records of the steps that depend on it, which are out of date until t
 steps re-run. Steps share the country's file, so they must not run at the same time.
 """
 
+import fsspec
 import pandas as pd
 
 from utils.variables import NATIONAL_DROPPED_COUNTRY_TEMPLATE
@@ -77,3 +78,13 @@ def record_dropped(step, country, reason=None):
         rows.append({"country": country, "step": step, "reason": reason})
         print(f"{country} dropped at {step}: {reason}")
     pd.DataFrame(rows, columns=COLUMNS).to_csv(dropped_path(country), index=False)
+
+
+def remove_outputs(paths):
+    """Delete the files at paths that exist: a dropped country's outputs from an earlier
+    run, so later steps can't read them."""
+    for path in paths:
+        fs, fs_path = fsspec.core.url_to_fs(path)
+        if fs.exists(fs_path):
+            fs.rm(fs_path)
+            print(f"Deleted {path}")
