@@ -175,6 +175,10 @@ def fill_absolute_row(row, groups, intactness_sums):
     row["intactness_weight"] = sum(weight for _, weight in intactness_sums)
 
 
+class NoLandCoverError(ValueError):
+    """A country with no protected land under land cover, so no absolute results."""
+
+
 def analyze_country(
     country, start_yr, country_shape, protected, n_workers=MAX_EE_REQUESTS
 ):
@@ -183,8 +187,8 @@ def analyze_country(
     country_shape: the country's shapely geometry (EPSG:4326), cut into site_chunks
     pieces; protected: 0/1 protected land image (country_cells.protected_land). Two
     requests per piece (areas and intactness), n_workers pieces at a time; a piece too
-    heavy to finish is split (map_pieces). Raises ValueError if no protected land has
-    land cover.
+    heavy to finish is split (map_pieces). Raises NoLandCoverError if no protected land
+    has land cover.
     """
     row = {"country": country, "start_year": start_yr, "end_year": ANALYSIS_END_YR}
     pieces = site_chunks(country_shape)
@@ -210,8 +214,8 @@ def analyze_country(
     groups = merge_groups([areas for areas, _ in results])
     if not sum(group["land"] for group in groups.values()):
         no_cover = sum(group["no_land_cover"] for group in groups.values())
-        raise ValueError(
-            f"{country}: no protected land with land cover ({no_cover:.1f} km² without)"
+        raise NoLandCoverError(
+            f"no protected land with land cover ({no_cover:.1f} km² without)"
         )
     fill_absolute_row(row, groups, intactness_sums)
     return row
