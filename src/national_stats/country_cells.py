@@ -373,7 +373,9 @@ def sample_treatment_cells(country, country_shape, protected, interior):
 
     Cells are counted and sampled by site_chunks piece, each piece's sample in
     proportion to its interior cells. TREATMENT_OVERSAMPLE times n_target is drawn, for
-    match_country_cells to top up from.
+    match_country_cells to top up from. None are drawn with fewer than
+    MIN_TREATMENT_CELLS interior cells, which makes the country absolute-only
+    (relative_drop_reason).
     """
     pieces = site_chunks(country_shape)
     piece_counts = map_requests(
@@ -386,14 +388,12 @@ def sample_treatment_cells(country, country_shape, protected, interior):
         "n_protected": sum(c["protected"] for c in piece_counts),
         "n_interior": sum(piece_interior),
     }
-    if counts["n_interior"] < MIN_TREATMENT_CELLS:
-        raise ValueError(
-            f"{country}: fewer than {MIN_TREATMENT_CELLS} land treatment cells "
-            f"available ({counts['n_interior']})"
-        )
     counts["n_target"] = calc_n_treatment_national(
         counts["n_protected"], counts["n_interior"]
     )
+    if counts["n_interior"] < MIN_TREATMENT_CELLS:
+        print(f"{country}: {counts['n_interior']} interior cells; none drawn")
+        return gpd.GeoDataFrame(geometry=[], crs=GPD_CRS_METERS), counts
     n_draw = min(counts["n_interior"], TREATMENT_OVERSAMPLE * counts["n_target"])
     jobs = [
         (piece, n)
