@@ -191,15 +191,18 @@ def land_cover_drop_reason(inputs_region):
 
 
 def analyze_country(
-    country, start_yr, country_shape, protected, n_workers=MAX_EE_REQUESTS
+    country, start_yr, country_shape, protected, tag_code, n_workers=MAX_EE_REQUESTS
 ):
-    """One results row (COLUMNS) for all protected pixels in the country.
+    """One results row (COLUMNS) for all protected pixels in the country, and their
+    sums per tag code (merge_tag_sums): aggregate.pool_absolute of any set of tag rows
+    gives those rows' absolute scores.
 
     country_shape: the country's shapely geometry (EPSG:4326), cut into site_chunks
-    pieces; protected: 0/1 protected land image (country_cells.protected_land). Two
-    requests per piece (areas and intactness), n_workers pieces at a time; a piece too
-    heavy to finish is split (map_pieces). Raises NoLandCoverError if no protected land
-    has land cover.
+    pieces; protected: 0/1 protected land image (country_cells.protected_land);
+    tag_code: tag_code_image. Three requests per piece (areas by group, areas by tag
+    code, and intactness by tag code), n_workers pieces at a time; a piece too heavy to
+    finish is split (map_pieces). The country's intactness sums are those of all its
+    tag codes. Raises NoLandCoverError if no protected land has land cover.
     """
     row = {"country": country, "start_year": start_yr, "end_year": ANALYSIS_END_YR}
     pieces = site_chunks(country_shape)
@@ -214,25 +217,27 @@ def analyze_country(
     intactness = rasters["intactness"].updateMask(protected)
 
     def piece_sums(piece):
+        site = (ee.FeatureCollection(piece), piece)
         return (
-            loss_analyzer.sum_areas_by_group_km2(
-                (ee.FeatureCollection(piece), piece), masks, rasters["group"]
-            ),
-            condition_analyzer.intactness_sums(intactness, piece),
+            loss_analyzer.sum_areas_by_group_km2(site, masks, rasters["group"]),
+            loss_analyzer.sum_areas_by_group_km2(site, masks, tag_code),
+            intactness_sums_by_group(intactness, tag_code, piece),
         )
 
     print(f"{country}: {len(pieces)} piece(s), {n_workers} at a time")
     results = map_pieces(piece_sums, pieces, "Piece", n_workers)
-    intactness_sums = [sums for _, sums in results]
+    group_areas, tag_areas, tag_intactness = zip(*results)
 
-    groups = merge_groups([areas for areas, _ in results])
+    groups = merge_groups(group_areas)
     if not sum(group["land"] for group in groups.values()):
         no_cover = sum(group["no_land_cover"] for group in groups.values())
         raise NoLandCoverError(
             f"no protected land with land cover ({no_cover:.1f} km² without)"
         )
+    # Intactness sums of every tag code, including codes without land
+    intactness_sums = [sums for codes in tag_intactness for sums in codes.values()]
     fill_absolute_row(row, groups, intactness_sums)
-    return row
+    return row, merge_tag_sums(tag_areas, tag_intactness)
 
 
 def tag_code_image(pas):
@@ -352,33 +357,17 @@ def intactness_sums_by_group(intactness, group_image, region):
     }
 
 
-def tag_sums(start_yr, country_shape, protected, tag_code, n_workers=MAX_EE_REQUESTS):
-    """SUM_COLUMNS of the country's protected pixels per tag code (tag_code_image),
-    with the decoded tags (decode_tag_codes): one row per code with land. Same rasters
-    and pieces as analyze_country, two requests per piece, n_workers at a time; a piece
-    too heavy to finish is split (map_pieces). aggregate.pool_absolute of any set of
-    rows gives those rows' absolute scores."""
-    pieces = site_chunks(country_shape)
-    inputs_region = bounds_region(country_shape, KERNEL_RADIUS_M)
-    rasters = country_rasters(inputs_region, start_yr)
-    masks = {name: rasters[name].updateMask(protected) for name in AREA_NAMES}
-    intactness = rasters["intactness"].updateMask(protected)
-
-    def piece_sums(piece):
-        site = (ee.FeatureCollection(piece), piece)
-        return (
-            loss_analyzer.sum_areas_by_group_km2(site, masks, tag_code),
-            intactness_sums_by_group(intactness, tag_code, piece),
-        )
-
+def merge_tag_sums(piece_areas, piece_intactness):
+    """SUM_COLUMNS per tag code summed over pieces, from each piece's areas and
+    intactness sums by tag code, with the decoded tags (decode_tag_codes): one row per
+    code with land."""
     rows = {}
-    for areas, intactness_groups in map_pieces(
-        piece_sums, pieces, "Tag piece", n_workers
-    ):
+    for areas in piece_areas:
         for code, group in areas.items():
             row = rows.setdefault(code, dict.fromkeys(SUM_COLUMNS, 0.0))
             for name in AREA_NAMES:
                 row[f"{name}_km2"] += group[name]
+    for intactness_groups in piece_intactness:
         for code, (total, weight) in intactness_groups.items():
             row = rows.setdefault(code, dict.fromkeys(SUM_COLUMNS, 0.0))
             row["intactness_sum"] += total

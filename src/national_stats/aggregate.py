@@ -163,7 +163,7 @@ def country_result(
     absolute_row, summary=None, checks=GATE_COLUMNS, rules=RULES, level=CI_LEVEL
 ):
     """One country's combined_result (scores, CIs and tier), as for the world.
-    absolute_row: country_absolute.analyze_country's (for SUM_COLUMNS); summary:
+    absolute_row: country_absolute.analyze_country's row (for SUM_COLUMNS); summary:
     country_summary.country_summary's, or None for a country without relative
     results. Its relative results count if it passes the listed gate checks."""
     row = {
@@ -202,8 +202,9 @@ def group_results(group_rows, included, level=CI_LEVEL):
 
 
 def group_absolute(tag_rows, groups):
-    """pool_absolute of each group of tag sum rows (country_absolute.tag_sums of the
-    countries); groups: each row's group, e.g. its IUCN category or size class."""
+    """pool_absolute of each group of tag sum rows (the tag tables of the countries'
+    country_absolute.analyze_country); groups: each row's group, e.g. its IUCN category
+    or size class."""
     return pd.DataFrame(
         {group: pool_absolute(rows) for group, rows in tag_rows.groupby(groups)}
     ).T
