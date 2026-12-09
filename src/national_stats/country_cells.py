@@ -414,17 +414,20 @@ def sample_treatment_cells(country, country_shape, protected, interior):
     n_protected and n_interior land cells, and n_target (calc_n_treatment_national).
 
     Cells are counted and sampled by site_chunks piece, each piece's sample in
-    proportion to its interior cells. TREATMENT_OVERSAMPLE times n_target is drawn, for
+    proportion to its interior cells; a piece too heavy to count is split (map_pieces),
+    and its parts are sampled as pieces. TREATMENT_OVERSAMPLE times n_target is drawn, for
     match_country_cells to top up from. None are drawn with fewer than
     MIN_TREATMENT_CELLS interior cells, which makes the country absolute-only
     (relative_drop_reason).
     """
-    pieces = site_chunks(country_shape)
-    piece_counts = map_requests(
-        lambda piece: count_piece_cells(protected, interior, piece),
-        pieces,
+    # Each piece, or part of a piece too heavy to count, with its counts
+    counted = map_pieces(
+        lambda piece: (piece, count_piece_cells(protected, interior, piece)),
+        site_chunks(country_shape),
         "Count piece",
     )
+    pieces = [piece for piece, _ in counted]
+    piece_counts = [counts for _, counts in counted]
     piece_interior = [c["interior"] for c in piece_counts]
     counts = {
         "n_protected": sum(c["protected"] for c in piece_counts),
