@@ -31,6 +31,8 @@ from utils.variables import (
 
 # Results columns: absolute_effectiveness.py's, with country in place of site_id
 COLUMNS = ["country", *SITE_COLUMNS[1:]]
+# Width (km) of the pieces the absolute sums are reduced over
+PIECE_KM = 200
 # Masks whose areas are summed per group
 AREA_NAMES = ("habitat_end", "land", "loss", "habitat_start", "no_land_cover")
 # Area (km²) and intactness sums behind a row's scores, for pooling countries, and
@@ -197,15 +199,15 @@ def analyze_country(
     sums per tag code (merge_tag_sums): aggregate.pool_absolute of any set of tag rows
     gives those rows' absolute scores.
 
-    country_shape: the country's shapely geometry (EPSG:4326), cut into site_chunks
-    pieces; protected: 0/1 protected land image (country_cells.protected_land);
-    tag_code: tag_code_image. Three requests per piece (areas by group, areas by tag
+    country_shape: the country's shapely geometry (EPSG:4326), cut into PIECE_KM
+    site_chunks pieces; protected: 0/1 protected land image
+    (country_cells.protected_land); tag_code: tag_code_image. Three requests per piece (areas by group, areas by tag
     code, and intactness by tag code), n_workers pieces at a time; a piece too heavy to
     finish is split (map_pieces). The country's intactness sums are those of all its
     tag codes. Raises NoLandCoverError if no protected land has land cover.
     """
     row = {"country": country, "start_year": start_yr, "end_year": ANALYSIS_END_YR}
-    pieces = site_chunks(country_shape)
+    pieces = site_chunks(country_shape, PIECE_KM)
     # Input images are read within the country and the intactness kernel's reach
     inputs_region = bounds_region(country_shape, KERNEL_RADIUS_M)
     reason = land_cover_drop_reason(inputs_region)
@@ -225,7 +227,7 @@ def analyze_country(
         )
 
     print(f"{country}: {len(pieces)} piece(s), {n_workers} at a time")
-    results = map_pieces(piece_sums, pieces, "Piece", n_workers)
+    results = map_pieces(piece_sums, pieces, "Piece", n_workers, PIECE_KM)
     group_areas, tag_areas, tag_intactness = zip(*results)
 
     groups = merge_groups(group_areas)
