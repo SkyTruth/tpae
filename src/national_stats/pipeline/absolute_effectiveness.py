@@ -8,7 +8,7 @@ Saves to GCS:
 - the absolute results row, with country in place of site_id, and the area and
   intactness sums for pooling countries (NATIONAL_ABSOLUTE_RESULTS_TEMPLATE, CSV);
 - the same sums per tag code, packing each protected pixel's IUCN category, biome,
-  designation year and size bin, for group results (country_absolute.tag_sums,
+  designation year and size bin, for group results (from the same requests,
   NATIONAL_TAG_SUMS_TEMPLATE, parquet).
 
 Needs only the cleaned country, so a country dropped from the relative steps still gets
@@ -36,7 +36,6 @@ from national_stats.country_absolute import (
     NoLandCoverError,
     analyze_country,
     tag_code_image,
-    tag_sums,
 )
 from national_stats.country_cells import national_pas, protected_land
 from national_stats.pipeline.clean_country import load_cleaned_country
@@ -67,14 +66,13 @@ def absolute_effectiveness(country):
     results_path = NATIONAL_ABSOLUTE_RESULTS_TEMPLATE.format(country=country)
     tag_sums_path = NATIONAL_TAG_SUMS_TEMPLATE.format(country=country)
     try:
-        row = analyze_country(country, ANALYSIS_START_YR, country_shape, protected)
+        row, tag_table = analyze_country(
+            country, ANALYSIS_START_YR, country_shape, protected, tag_code_image(pas)
+        )
     except NoLandCoverError as exc:
         remove_outputs([results_path, tag_sums_path])
         return str(exc)
-    tag_table = tag_sums(
-        ANALYSIS_START_YR, country_shape, protected, tag_code_image(pas)
-    )
-    # The codes' sums add up to the country's
+    # The codes' land adds up to the country's
     gap = abs(tag_table["land_km2"].sum() / row["land_km2"] - 1)
     if gap > MAX_TAG_LAND_GAP:
         raise ValueError(f"Tag sums' land differs from the country's by {gap:.2e}")
