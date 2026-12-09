@@ -68,7 +68,7 @@ SNAPSHOT_REALMS = ["0", "1"]
 RING_SCALE_M = 4000
 RING_NEIGHBORHOOD_PX = 128
 # Matched treatment cells to aim for: one per KM2_PER_TREATMENT_CELL of protected land,
-# at least TREATMENT_FLOOR (national_stats_plan.md)
+# at least TREATMENT_FLOOR (README.md)
 TREATMENT_FLOOR = 800
 KM2_PER_TREATMENT_CELL = 500
 # Treatment cells drawn per target cell, for topping up where match coverage is low

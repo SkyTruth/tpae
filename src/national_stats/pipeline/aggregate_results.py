@@ -1,5 +1,5 @@
 """
-World and group results of the national run (national_stats_plan.md, Aggregation), from
+World and group results of the national run (README.md, Aggregation), from
 cleaned_results.py's per-country rows and the merged tag sums in
 NATIONAL_GLOBAL_RESULTS_PREFIX, written to the same prefix:
 - world_results.csv: the world's protected land as one site (aggregate.combined_result):
