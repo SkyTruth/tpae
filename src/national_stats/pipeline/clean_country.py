@@ -3,11 +3,12 @@ Clean one country for the national run and save it to NATIONAL_COUNTRY_GEOMS_TEM
 (GeoParquet in GCS), with a summary of the run (NATIONAL_COUNTRY_GEOMS_META_TEMPLATE,
 JSON) and the attributes of its PAs (NATIONAL_PA_TABLE_TEMPLATE).
 
-The boundary is the country's geoBoundaries ADM0 feature(s), cleaned as sites are
-(country_cells.load_country): longitudes clamped to [-180, 180], repaired, and only its
-polygon parts kept. Its PAs are country_cells.national_pas: every PA that intersects the
-boundary, dated (designated 1–2017) or re-dated (undated, or dated 2018 or later). The
-parent country is the most common PRNT_ISO3 of the country's own PAs (parent_iso3).
+The boundary is the country's geoBoundaries ADM0 feature(s), with parts past ±180° of
+longitude moved to the other side, then cleaned as sites are
+(country_cells.load_country): repaired, and only its polygon parts kept. Its PAs are
+country_cells.national_pas: every PA that intersects the boundary, dated (designated
+1–2017) or re-dated (undated, or dated 2018 or later). The parent country is the most
+common PRNT_ISO3 of the country's own PAs (parent_iso3).
 
 A country with no PAs is recorded as dropped (dropped_countries), which clears every
 later step's records, and its outputs from an earlier run are deleted. So is a country
