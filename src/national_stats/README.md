@@ -115,7 +115,7 @@ Each country's treatment sample size is proportional to its protected land area 
 
 ## Scores, uncertainty and tiers
 
-- **Absolute condition and loss** are computed over every protected pixel in the country, in 100 km pieces (`country_absolute.analyze_country`). The absolute row also saves its area and intactness sums, so countries and groups can be pooled.
+- **Absolute condition and loss** are computed over every protected pixel in the country, in 200 km pieces split into quarters when one is too heavy (`country_absolute.analyze_country`). The absolute row also saves its area and intactness sums, so countries and groups can be pooled.
 - **Land cover gaps.** GLC-FCS30D has no data over some islands that the Hansen land mask counts as land. Absolute results and tag sums count only land with land cover in the start and end years; the rest is saved as `no_land_cover_km2`. A country with no protected land under land cover gets no results, and one with no land cover images at all can't be scored for relative results either.
 - **Relative condition and loss** come from the matched pairs, regression adjusted. Relative loss is weighted by pair habitat weight. A covariate gets no regression slope if its SD among the matched controls is under 1% of its SD among all matched cells (`REG_ADJ_MIN_SD_RATIO`).
 - **Avoided habitat loss** in km² is the mean pair loss difference with 1/k match weights only, times the country's protected land area, over the window. Relative loss isn't an area quantity, because pairs are weighted by habitat.

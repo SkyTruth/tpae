@@ -1,7 +1,7 @@
 """
 Absolute effectiveness of one country's protected land for the national run, as
 absolute_effectiveness.py computes it for a site, over every protected pixel in the
-country in 100 km pieces (country_absolute.analyze_country). Only land with land cover in
+country in 200 km pieces (country_absolute.analyze_country). Only land with land cover in
 the start and end years counts; the rest is summed as no_land_cover_km2.
 
 Saves to GCS:
