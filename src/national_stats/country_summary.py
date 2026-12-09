@@ -3,7 +3,7 @@ What one country contributes to aggregation (aggregate.py), from its matching re
 scored pairs and matched cells: match diagnostics and gate, signed covariate balance,
 relative estimates with SEs and CIs, and avoided habitat loss. The same is computed for
 each group of treatment cells by tag (country × group), with the group's own diagnostics
-and gate (national_stats_plan.md, Balance at aggregate levels).
+and gate (README.md, Aggregation).
 
 Estimates and CIs are those of data_analysis.relative_uncertainty (BLOCK_M blocks), with
 the country's sampling fraction for the finite population correction. A group keeps the

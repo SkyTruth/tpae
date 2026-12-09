@@ -1,6 +1,6 @@
 """
-World, regional and group results from national results (national_stats_plan.md,
-Aggregation), without Earth Engine. Combine the scores, then apply the tier rules; never
+World, regional and group results from national results (README.md, Aggregation),
+without Earth Engine. Combine the scores, then apply the tier rules; never
 combine tiers.
 
 - Absolute condition and loss are pooled from countries' area and intactness sums
