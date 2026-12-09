@@ -14,6 +14,8 @@ import ee
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
+from shapely.affinity import translate
 from shapely.geometry import mapping, shape
 
 from cells.export_control_mask import MERCATOR_CRS, load_control_mask, polygon_parts
@@ -108,10 +110,29 @@ def country_features(iso3):
     )
 
 
+def wrap_longitudes(geom):
+    """The polygon parts of geom, with any part past ±180° of longitude moved 360° to
+    the other side of the antimeridian."""
+    parts = shapely.get_parts(geom)
+    polygons = shapely.union_all(
+        [p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")]
+    )
+    # Each shift's window of longitudes, moved into [-180, 180]
+    return shapely.union_all(
+        [
+            translate(
+                polygons.intersection(shapely.box(-180 - s, -90, 180 - s, 90)), xoff=s
+            )
+            for s in (-360, 0, 360)
+        ]
+    )
+
+
 def load_country(iso3):
     """A country's boundary: (Earth Engine geometry, shapely geometry in EPSG:4326).
-    The shapely geometry is cleaned as sites are (clean_sites.polygonal_part):
-    longitudes clamped to ±180, repaired, and only its polygon parts kept."""
+    The shapely geometry's parts past ±180° of longitude are moved to the other side
+    (wrap_longitudes), then it is cleaned as sites are (clean_sites.polygonal_part):
+    repaired, and only its polygon parts kept."""
     country_fc = country_features(iso3)
     country_gdf = with_retries(
         ee.data.computeFeatures,
@@ -123,7 +144,8 @@ def load_country(iso3):
             f"No country with {COUNTRY_ISO3_PROPERTY} {iso3!r} in "
             f"{COUNTRY_BOUNDARIES_ASSET_ID}"
         )
-    boundary = polygonal_part(country_gdf.set_crs("EPSG:4326").union_all())
+    raw = country_gdf.set_crs("EPSG:4326").union_all()
+    boundary = polygonal_part(wrap_longitudes(raw))
     if boundary is None or boundary.is_empty:
         raise ValueError(f"Country {iso3} has no polygon parts")
     return country_fc.geometry(), boundary
