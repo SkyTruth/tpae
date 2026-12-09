@@ -7,8 +7,9 @@ The boundary is the country's geoBoundaries ADM0 feature(s), with parts past ±1
 longitude moved to the other side, then cleaned as sites are
 (country_cells.load_country): repaired, and only its polygon parts kept. Its PAs are
 country_cells.national_pas: every PA that intersects the boundary, dated (designated
-1–2017) or re-dated (undated, or dated 2018 or later). The parent country is the most
-common PRNT_ISO3 of the country's own PAs (parent_iso3).
+1–2017) or re-dated (undated, or dated 2018 or later), read piece by piece
+(country_cells.pa_table). The parent country is the most common PRNT_ISO3 of the
+country's own PAs (parent_iso3).
 
 A country with no PAs is recorded as dropped (dropped_countries), which clears every
 later step's records, and its outputs from an earlier run are deleted. So is a country
@@ -36,7 +37,6 @@ from national_stats.country_cells import (
     COUNTRY_BOUNDARIES_ASSET_ID,
     country_features,
     load_country,
-    national_pas,
     pa_table,
     parent_iso3,
 )
@@ -88,8 +88,8 @@ def clean_country(country):
             f"was built from the release updated at {mask_wdpa_update_time}"
         )
 
-    country_geom, boundary = load_country(country)
-    pa_attrs = pa_table(national_pas(country_geom))
+    _, boundary = load_country(country)
+    pa_attrs = pa_table(boundary)
     if pa_attrs.empty:
         remove_outputs(output_paths(country))
         return "no PAs"

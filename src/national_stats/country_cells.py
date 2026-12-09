@@ -79,6 +79,8 @@ TREATMENT_OVERSAMPLE = 2
 N_PIECE_WORKERS = 20
 # Narrowest piece (km) map_pieces splits a too-heavy piece into
 MIN_PIECE_KM = 25
+# Width (km) of the pieces PA attributes are read in
+PA_TABLE_PIECE_KM = 200
 # Table of the polygon parts of national_pa_features, with their land (km²)
 PA_PARTS_ASSET_ID = f"projects/{PROJECT}/assets/pa_part_sizes"
 # IUCN categories, strictest first; every other value ranks after them as IUCN_OTHER
@@ -209,21 +211,39 @@ def export_pa_parts(asset_id=PA_PARTS_ASSET_ID):
     return task.id
 
 
-def pa_table(pas):
-    """PA_COLUMNS of every dated and re-dated PA feature (national_pas), without
-    geometries, with its layer."""
-    tables = []
-    for layer in ("dated", "redated"):
-        table = with_retries(
-            ee.data.computeFeatures,
-            {
-                "expression": pas[layer].select(PA_COLUMNS, None, False),
-                "fileFormat": "PANDAS_DATAFRAME",
-            },
-            label=f"PA attributes ({layer})",
+def pa_table(country_shape, piece_km=PA_TABLE_PIECE_KM):
+    """PA_COLUMNS of every dated and re-dated PA feature that intersects the country
+    (national_pas), without geometries, with its layer. Read in site_chunks pieces of
+    country_shape (shapely, EPSG:4326), one request per piece; a feature in several
+    pieces is kept once, by its Earth Engine feature ID."""
+    columns = [*PA_COLUMNS, "layer", "feature_id"]
+
+    def labelled(fc, layer):
+        return fc.map(lambda f: f.set({"layer": layer, "feature_id": f.id()}))
+
+    def piece_table(piece):
+        pas = national_pas(piece)
+        features = labelled(pas["dated"], "dated").merge(
+            labelled(pas["redated"], "redated")
         )
-        tables.append(table.reindex(columns=PA_COLUMNS).assign(layer=layer))
-    return pd.concat(tables, ignore_index=True)
+        table = ee.data.computeFeatures(
+            {
+                "expression": features.select(columns, None, False),
+                "fileFormat": "PANDAS_DATAFRAME",
+            }
+        )
+        return table.reindex(columns=columns)
+
+    pieces = site_chunks(country_shape, piece_km)
+    tables = [t for t in map_requests(piece_table, pieces, "PA attributes") if len(t)]
+    if not tables:
+        return pd.DataFrame(columns=columns[:-1])
+    table = pd.concat(tables, ignore_index=True).drop_duplicates("feature_id")
+    return (
+        table.sort_values(["layer", "feature_id"])
+        .drop(columns="feature_id")
+        .reset_index(drop=True)
+    )
 
 
 def protected_land(pas):
