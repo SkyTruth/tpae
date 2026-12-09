@@ -11,6 +11,7 @@ import ee
 import geemap
 import pandas as pd
 
+from national_stats.country_cells import too_heavy
 from relative_effectiveness.metrics_per_cell import (
     RelativeHabitatConditionAnalyzer,
     RelativeHabitatLossAnalyzer,
@@ -33,6 +34,8 @@ from utils.variables import ANALYSIS_END_YR
 COLUMNS = ["country", *SITE_COLUMNS[1:]]
 # Matched cells scored per request, to keep uploads under Earth Engine's 10 MB limit
 SCORE_BATCH_SIZE = 2000
+# Smallest batch a too-heavy batch is split into
+MIN_SCORE_BATCH_SIZE = 250
 # Score requests in flight at once
 N_SCORE_WORKERS = 4
 
@@ -44,7 +47,8 @@ def score_matched_cells(rasters, matched_cells, batch_size=SCORE_BATCH_SIZE):
     """Each matched cell's relative scores (SCORE_COLS) and start-habitat proportion,
     from the country's rasters (country_rasters), with geometry and cell_ID.
     matched_cells: match_cells.matched_cells_table. Scored in batches of batch_size
-    cells, N_SCORE_WORKERS at a time, with retries."""
+    cells, N_SCORE_WORKERS at a time, with retries; a batch too heavy to finish
+    (too_heavy) is split in half, down to MIN_SCORE_BATCH_SIZE cells."""
 
     def score(batch):
         fc = geemap.geopandas_to_ee(batch[["cell_ID", "geometry"]])
@@ -59,17 +63,31 @@ def score_matched_cells(rasters, matched_cells, batch_size=SCORE_BATCH_SIZE):
             {"expression": scored, "fileFormat": "GEOPANDAS_GEODATAFRAME"}
         )
 
+    def run(batch, name):
+        try:
+            return [with_retries(score, batch, label=name)]
+        except Exception as exc:
+            if not too_heavy(exc) or len(batch) < 2 * MIN_SCORE_BATCH_SIZE:
+                raise
+            half = len(batch) // 2
+            print(f"{name}: too heavy ({exc}); split in half", flush=True)
+            return [
+                *run(batch.iloc[:half], f"{name}.0"),
+                *run(batch.iloc[half:], f"{name}.1"),
+            ]
+
     batches = [
         matched_cells.iloc[i : i + batch_size]
         for i in range(0, len(matched_cells), batch_size)
     ]
     with ThreadPoolExecutor(N_SCORE_WORKERS) as executor:
-        parts = list(
-            executor.map(
-                lambda i: with_retries(score, batches[i], label=f"Score batch {i}"),
-                range(len(batches)),
+        parts = [
+            part
+            for batch_parts in executor.map(
+                lambda i: run(batches[i], f"Score batch {i}"), range(len(batches))
             )
-        )
+            for part in batch_parts
+        ]
     scored = pd.concat(parts, ignore_index=True).set_crs(epsg=4326)
     return scored[["geometry", "cell_ID", *SCORE_COLS, START_HABITAT_COL]]
 
