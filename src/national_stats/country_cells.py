@@ -75,8 +75,9 @@ TREATMENT_FLOOR = 800
 KM2_PER_TREATMENT_CELL = 500
 # Treatment cells drawn per target cell, for topping up where match coverage is low
 TREATMENT_OVERSAMPLE = 2
-# Earth Engine requests in flight at once when counting and sampling pieces
-N_PIECE_WORKERS = 20
+# Earth Engine requests in flight at once for a country's pieces, samples, tags, PA
+# attributes and absolute sums
+N_PIECE_WORKERS = 10
 # Narrowest piece (km) map_pieces splits a too-heavy piece into
 MIN_PIECE_KM = 25
 # Width (km) of the pieces PA attributes are read in
