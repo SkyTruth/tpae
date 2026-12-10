@@ -305,9 +305,14 @@ def map_requests(fn, items, label, n_workers=N_PIECE_WORKERS):
 
 def too_heavy(exc):
     """True if a request failed for being too heavy to finish: no response within
-    EE_DEADLINE_MS, or Earth Engine's own time or memory limit."""
+    EE_DEADLINE_MS, or Earth Engine's own time or memory limits."""
     return isinstance(exc, TimeoutError) or any(
-        text in str(exc) for text in ("Computation timed out", "memory limit exceeded")
+        text in str(exc)
+        for text in (
+            "Computation timed out",
+            "memory limit exceeded",
+            "memory capacity exceeded",
+        )
     )
 
 
