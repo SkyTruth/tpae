@@ -8,7 +8,6 @@ regression-adjusted differences, and the country's results row.
 from concurrent.futures import ThreadPoolExecutor
 
 import ee
-import geemap
 import pandas as pd
 
 from national_stats.country_cells import too_heavy
@@ -27,6 +26,7 @@ from relative_effectiveness.relative_scores import (
     build_match_df_with_score_diffs,
     regression_adjust_score_diffs,
 )
+from sites.site_selector import gdf_to_ee
 from utils.retries import with_retries
 from utils.variables import ANALYSIS_END_YR
 
@@ -51,7 +51,7 @@ def score_matched_cells(rasters, matched_cells, batch_size=SCORE_BATCH_SIZE):
     (too_heavy) is split in half, down to MIN_SCORE_BATCH_SIZE cells."""
 
     def score(batch):
-        fc = geemap.geopandas_to_ee(batch[["cell_ID", "geometry"]])
+        fc = gdf_to_ee(batch[["cell_ID", "geometry"]])
         scored = loss_analyzer.calc_area_scores_per_cell(
             rasters["habitat_end"], rasters["loss"], rasters["habitat_start"], fc
         )
