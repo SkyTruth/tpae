@@ -23,7 +23,7 @@ The processing pipeline is nine scripts in `src/national_stats/pipeline/`, run f
 | 8 | `unchunker.py` | once | Checks every country's outputs and merges them (`--allow-partial` while the run is in progress) |
 
 Notes:
-- **Chunking is set up to mirror the site-level run, but each "chunk" is one country.** Each country is represented by its 3-letter ISO3 code (e.g. BRA for Brazil). This ISO3 code, `country`, is analogous to `SITE_ID` in the site-level run. Each `country` code then maps to a `chunk` ID in `gs://tpara/national_run/chunks/country_chunks.parquet`, numbered from 0, and `chunker.load_chunk_country(n)` returns the ISO3 of chunk n. The step scripts take only `--country`.
+- **Chunking is set up to mirror the site-level run, but each "chunk" is one country.** Each country is represented by its 3-letter ISO3 code (e.g. BRA for Brazil). This ISO3 code, `country`, is analogous to `SITE_ID` in the site-level run. Each `country` code then maps to a `chunk` ID. Chunk n is the n-th row of `gs://tpara/national_run/chunks/country_chunks.parquet`, and `chunker.load_chunk_country(n)` returns its ISO3. The step scripts take `--country`; in Cloud Run they find it from the task instead (`step_country.parse_country`, see `infra/README.md`).
 - **One step at a time per country.** Steps 1–7 run in order, each after the step before has finished for that country. No two steps may run for the same country at once.
 
 - **Chunk order and exclusions.** Chunks go from the smallest country to the largest.

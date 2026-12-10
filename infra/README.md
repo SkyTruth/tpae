@@ -5,14 +5,16 @@ The pipeline runs as one Cloud Run Job per script, all from the same image, in p
 with hyphens for underscores (Cloud Run job names can't contain underscores):
 `clean-sites`, `get-treatment-cells`, `get-control-cells`, `extract-cell-covariates`,
 `mdm-match-cells`, `absolute-effectiveness`, `relative-effectiveness`, `unchunker`, and
-`chunker`. The Cloud Workflow `tpara-pipeline` runs them in order.
+`chunker`. The Cloud Workflow `tpara-pipeline` runs them in order. The national run
+works the same way with its own jobs and workflow (see *National run*).
 
 | File | Purpose |
 |---|---|
 | `../Dockerfile` | Pipeline image; runs `python <script>` |
-| `../cloudbuild.yaml` | Builds and pushes the image, deploys the jobs and the workflow |
+| `../cloudbuild.yaml` | Builds and pushes the image, deploys the jobs and both workflows |
 | `deploy_jobs.sh` | Job list with each job's script, CPU, memory and parallelism |
-| `pipeline.workflow.yaml` | Runs the jobs in order |
+| `pipeline.workflow.yaml` | Runs the site jobs in order |
+| `national.workflow.yaml` | Runs the national jobs in order |
 | `bootstrap.sh` | One-time project setup: APIs, image registry, service accounts, IAM |
 | `artifact_cleanup_policy.json` | Deletes images older than 30 days, keeping the 7 newest |
 
@@ -112,3 +114,46 @@ run at once is set per job in `deploy_jobs.sh`:
   for a stage.
 - Earth Engine allows 40 concurrent requests per project, shared by everything running
   in it, including local runs.
+- The site and national runs share that limit, so don't run both at once.
+
+## National run
+
+The national run (`src/national_stats/README.md`) treats each country as one chunk.
+Its jobs are its scripts' names with a `national-` prefix, since several share a name
+with a site script.
+
+Run `national-chunker` by hand before a run, once per WDPA release. It writes
+`gs://tpara/national_run/chunks/country_chunks.parquet` (one country per chunk, largest
+first) and `chunks.json`:
+
+```bash
+gcloud run jobs execute national-chunker --project=tpara-512319 --region=us-central1 --tasks=1
+```
+
+Every country, then merge:
+
+```bash
+gcloud workflows run tpara-national-pipeline --project=tpara-512319 --location=us-central1 --data='{"chunks":"all"}'
+```
+
+Only some countries, by ISO3 code, e.g. to test or to re-run countries that failed. Like
+a site group run, this skips `national-unchunker`:
+
+```bash
+gcloud workflows run tpara-national-pipeline --project=tpara-512319 --location=us-central1 --data='{"countries":["CRI","BRA"]}'
+```
+
+`chunks` also takes a list of chunk indexes, and `stages` and `allow_partial` work as in
+the site workflow, with the national job names. To merge after re-running some
+countries, run only the unchunker over every chunk:
+
+```bash
+gcloud workflows run tpara-national-pipeline --project=tpara-512319 --location=us-central1 --data='{"chunks":"all","stages":["national-unchunker"]}'
+```
+
+Each task finds its country from `COUNTRIES` (ISO3 codes, from `countries`) or
+`NATIONAL_CHUNK_IDS` (from `chunks`), at its task index. One job on its own:
+
+```bash
+gcloud run jobs execute national-absolute-effectiveness --project=tpara-512319 --region=us-central1 --tasks=1 --update-env-vars=COUNTRIES=CRI
+```
