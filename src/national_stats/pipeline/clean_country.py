@@ -20,7 +20,6 @@ that fails with an error, whose outputs are kept.
 
 from datetime import datetime, timezone
 from pathlib import Path
-import argparse
 import json
 import sys
 
@@ -41,6 +40,7 @@ from national_stats.country_cells import (
     parent_iso3,
 )
 from national_stats.pipeline.dropped_countries import record_dropped, remove_outputs
+from national_stats.pipeline.step_country import parse_country
 from sites.dropped_sites import failed_reason
 from utils.retries import with_retries
 from utils.variables import (
@@ -133,10 +133,4 @@ def main(country):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    parser.add_argument(
-        "--country", required=True, help="ISO3 code (shapeGroup in geoBoundaries ADM0)"
-    )
-    main(parser.parse_args().country.upper())
+    main(parse_country(__doc__))

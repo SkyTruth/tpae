@@ -26,7 +26,6 @@ clean_country are skipped.
 """
 
 from pathlib import Path
-import argparse
 import sys
 
 _SRC = Path(__file__).resolve().parents[2]
@@ -50,6 +49,7 @@ from national_stats.pipeline.dropped_countries import (
     record_dropped,
     remove_outputs,
 )
+from national_stats.pipeline.step_country import parse_country
 from sites.dropped_sites import failed_reason
 from utils.variables import (
     ANALYSIS_START_YR,
@@ -120,10 +120,4 @@ def main(country):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    parser.add_argument(
-        "--country", required=True, help="ISO3 code (shapeGroup in geoBoundaries ADM0)"
-    )
-    main(parser.parse_args().country.upper())
+    main(parse_country(__doc__))
