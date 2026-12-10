@@ -1,0 +1,268 @@
+# Runs the national jobs in order; inputs and usage are in infra/README.md (National run).
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - chunks: ${map.get(args, "chunks")}
+          - countries: ${map.get(args, "countries")}
+          - allow_partial: ${default(map.get(args, "allow_partial"), false)}
+          - all_stages:
+              - national-clean-country
+              - national-get-treatment-cells
+              - national-get-control-cells
+              - national-extract-cell-covariates
+              - national-mdm-match-cells
+              - national-relative-effectiveness
+              - national-absolute-effectiveness
+              - national-unchunker
+          - stages: ${default(map.get(args, "stages"), all_stages)}
+          - tasks: 1
+          - job_env: []
+          - run_unchunker: false
+          - run_label: ""
+    - check_input:
+        switch:
+          - condition: ${(chunks == null) == (countries == null)}
+            steps:
+              - input_error:
+                  raise: 'Give either "chunks" or "countries"'
+    - check_stages:
+        for:
+          value: stage
+          in: ${stages}
+          steps:
+            - check_stage:
+                switch:
+                  - condition: ${not(stage in all_stages)}
+                    steps:
+                      - stage_error:
+                          raise: ${"Unknown stage " + stage + "; use the national job names in deploy_jobs.sh"}
+
+    - choose_run:
+        switch:
+          - condition: ${countries != null}
+            steps:
+              - check_countries_type:
+                  switch:
+                    - condition: ${get_type(countries) != "list"}
+                      steps:
+                        - countries_type_error:
+                            raise: '"countries" must be a list of ISO3 codes'
+              - join_countries:
+                  assign:
+                    - country_list: []
+                    - country_ids: ""
+              - join_country_ids:
+                  for:
+                    value: country
+                    in: ${countries}
+                    steps:
+                      # Type first: matching a regex on a non-string is an error
+                      - check_country_type:
+                          switch:
+                            - condition: ${get_type(country) != "string"}
+                              steps:
+                                - country_type_error:
+                                    raise: ${"Country " + json.encode_to_string(country) + " is not an ISO3 code"}
+                      - check_country_code:
+                          switch:
+                            - condition: ${not(text.match_regex(country, "^[A-Za-z]{3}$"))}
+                              steps:
+                                - country_code_error:
+                                    raise: ${"Country " + country + " is not an ISO3 code"}
+                      - uppercase_country:
+                          assign:
+                            - code: ${text.to_upper(country)}
+                      - check_country_repeat:
+                          switch:
+                            - condition: ${code in country_list}
+                              steps:
+                                - country_repeat_error:
+                                    raise: ${"Country " + code + " is listed more than once"}
+                      - add_country_id:
+                          assign:
+                            - country_list: ${list.concat(country_list, code)}
+                            - country_ids: ${if(country_ids == "", code, country_ids + "," + code)}
+              - country_run:
+                  assign:
+                    - tasks: ${len(countries)}
+                    - job_env: [{name: COUNTRIES, value: "${country_ids}"}]
+                    - run_label: ${"countries " + country_ids}
+          - condition: true
+            steps:
+              - read_chunks:
+                  call: googleapis.storage.v1.objects.get
+                  args:
+                    bucket: tpara
+                    object: ${text.url_encode("national_run/chunks/chunks.json")}
+                    alt: media
+                  result: chunks_meta
+              - last_chunk:
+                  assign:
+                    - last_chunk_index: ${chunks_meta.last_chunk_index}
+                    - chunk_list: []
+              - all_or_listed:
+                  # Type first: comparing a list with a string is an error
+                  switch:
+                    - condition: ${get_type(chunks) == "list"}
+                      steps:
+                        - listed_chunks:
+                            for:
+                              value: chunk
+                              in: ${chunks}
+                              steps:
+                                - check_chunk_type:
+                                    switch:
+                                      - condition: ${get_type(chunk) != "integer"}
+                                        steps:
+                                          - chunk_type_error:
+                                              raise: ${"Chunk " + json.encode_to_string(chunk) + " is not a whole number"}
+                                - check_chunk_range:
+                                    switch:
+                                      - condition: ${chunk < 0 or chunk > last_chunk_index}
+                                        steps:
+                                          - chunk_range_error:
+                                              raise: ${"Chunk " + string(chunk) + " is not from 0 to " + string(last_chunk_index) + " (chunks.json)"}
+                                - check_chunk_repeat:
+                                    switch:
+                                      - condition: ${chunk in chunk_list}
+                                        steps:
+                                          - chunk_repeat_error:
+                                              raise: ${"Chunk " + string(chunk) + " is listed more than once"}
+                                - add_listed_chunk:
+                                    assign:
+                                      - chunk_list: ${list.concat(chunk_list, chunk)}
+                    - condition: ${get_type(chunks) == "string" and chunks == "all"}
+                      steps:
+                        - every_chunk:
+                            for:
+                              value: chunk
+                              range: ${[0, last_chunk_index]}
+                              steps:
+                                - add_chunk:
+                                    assign:
+                                      - chunk_list: ${list.concat(chunk_list, chunk)}
+                    - condition: true
+                      steps:
+                        - chunks_error:
+                            raise: '"chunks" must be "all" or a list of chunk indexes'
+              - join_chunks:
+                  assign:
+                    - chunk_ids: ""
+              - join_chunk_ids:
+                  for:
+                    value: chunk
+                    in: ${chunk_list}
+                    steps:
+                      - add_chunk_id:
+                          assign:
+                            - chunk_ids: ${if(chunk_ids == "", string(chunk), chunk_ids + "," + string(chunk))}
+              - chunk_run:
+                  assign:
+                    - tasks: ${len(chunk_list)}
+                    - job_env: [{name: NATIONAL_CHUNK_IDS, value: "${chunk_ids}"}]
+                    - run_unchunker: true
+                    - run_label: ${"chunks " + chunk_ids}
+              - log_chunks:
+                  call: sys.log
+                  args:
+                    text: ${"Running " + string(tasks) + " of chunks 0-" + string(last_chunk_index) + " (" + chunk_ids + ")"}
+
+    - clean_country:
+        call: run_stage
+        args: {job: national-clean-country, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
+        result: clean_country_run
+    - get_treatment_cells:
+        call: run_stage
+        args: {job: national-get-treatment-cells, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
+        result: get_treatment_cells_run
+    - get_control_cells:
+        call: run_stage
+        args: {job: national-get-control-cells, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
+        result: get_control_cells_run
+    - extract_cell_covariates:
+        call: run_stage
+        args: {job: national-extract-cell-covariates, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
+        result: extract_cell_covariates_run
+    - mdm_match_cells:
+        call: run_stage
+        args: {job: national-mdm-match-cells, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
+        result: mdm_match_cells_run
+    - relative_effectiveness:
+        call: run_stage
+        args: {job: national-relative-effectiveness, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
+        result: relative_effectiveness_run
+    - absolute_effectiveness:
+        call: run_stage
+        args: {job: national-absolute-effectiveness, tasks: "${tasks}", job_env: "${job_env}", label: "${run_label}", stages: "${stages}"}
+        result: absolute_effectiveness_run
+    # Merges every country in the chunk table, not only the ones run here
+    - unchunker:
+        call: run_stage
+        args:
+          job: national-unchunker
+          tasks: 1
+          job_env: []
+          args: ${if(allow_partial, ["src/national_stats/pipeline/unchunker.py", "--allow-partial"], null)}
+          label: ${if(allow_partial, "every complete country", "every country")}
+          stages: ${if(run_unchunker, stages, [])}
+        result: unchunker_run
+
+    - done:
+        return:
+          run: ${run_label}
+          executions:
+            national-clean-country: ${clean_country_run}
+            national-get-treatment-cells: ${get_treatment_cells_run}
+            national-get-control-cells: ${get_control_cells_run}
+            national-extract-cell-covariates: ${extract_cell_covariates_run}
+            national-mdm-match-cells: ${mdm_match_cells_run}
+            national-relative-effectiveness: ${relative_effectiveness_run}
+            national-absolute-effectiveness: ${absolute_effectiveness_run}
+            national-unchunker: ${unchunker_run}
+
+# Copy of pipeline.workflow.yaml's run_stage: a workflow can't call another's subworkflows
+run_stage:
+  params: [job, tasks, job_env, label, stages, args: null]
+  steps:
+    - check_requested:
+        switch:
+          - condition: ${not(job in stages)}
+            steps:
+              - skip:
+                  return: skipped
+    - log_start:
+        call: sys.log
+        args:
+          text: ${"Starting " + job + " for " + label + " with " + string(tasks) + " task(s)"}
+    - container_overrides:
+        assign:
+          - container:
+              env: ${job_env}
+    - add_args:
+        switch:
+          - condition: ${args != null}
+            steps:
+              - set_args:
+                  assign:
+                    - container.args: ${args}
+    - run_job:
+        call: googleapis.run.v1.namespaces.jobs.run
+        args:
+          name: ${"namespaces/" + sys.get_env("GOOGLE_CLOUD_PROJECT_ID") + "/jobs/" + job}
+          location: ${sys.get_env("GOOGLE_CLOUD_LOCATION")}
+          body:
+            overrides:
+              taskCount: ${tasks}
+              containerOverrides:
+                - ${container}
+          connector_params:
+            timeout: 604800  # wait up to 7 days for a stage
+        result: execution
+    - log_done:
+        call: sys.log
+        args:
+          text: ${"Finished " + job + " for " + label + " as execution " + execution.metadata.name}
+    - finished:
+        return: ${execution.metadata.name}
