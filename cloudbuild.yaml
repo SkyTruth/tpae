@@ -1,4 +1,5 @@
-# Build the pipeline image, push it, and deploy the stage jobs and the workflow.
+# Build the pipeline image, push it, and deploy the stage jobs and both workflows (site and
+# national).
 # Run by hand from the repo root (see infra/README.md):
 #
 #   gcloud builds submit --project=tpara-512319 --region=us-central1 \
@@ -38,4 +39,15 @@ steps:
       - tpara-pipeline
       - --location=${_REGION}
       - --source=infra/pipeline.workflow.yaml
+      - --service-account=tpara-workflows@${PROJECT_ID}.iam.gserviceaccount.com
+
+  - id: deploy-national-workflow
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - workflows
+      - deploy
+      - tpara-national-pipeline
+      - --location=${_REGION}
+      - --source=infra/national.workflow.yaml
       - --service-account=tpara-workflows@${PROJECT_ID}.iam.gserviceaccount.com
