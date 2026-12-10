@@ -12,13 +12,18 @@ from absolute_effectiveness.absolute_effectiveness import (
     COLUMNS as SITE_COLUMNS,
     DRIVER_COLUMNS,
     GROUP_BASE,
-    MAX_EE_REQUESTS,
     N_HABITATS_LOST,
 )
 from absolute_effectiveness.data_processor import DataProcessor
 from absolute_effectiveness.habitat_condition import HabitatConditionAnalyzer
 from absolute_effectiveness.habitat_loss import HabitatLossAnalyzer
-from national_stats.country_cells import IUCN_ORDER, IUCN_OTHER, map_pieces, tag_images
+from national_stats.country_cells import (
+    IUCN_ORDER,
+    IUCN_OTHER,
+    N_PIECE_WORKERS,
+    map_pieces,
+    tag_images,
+)
 from sites.site_selector import bounds_region, site_chunks
 from utils.retries import with_retries
 from utils.variables import (
@@ -193,7 +198,7 @@ def land_cover_drop_reason(inputs_region):
 
 
 def analyze_country(
-    country, start_yr, country_shape, protected, tag_code, n_workers=MAX_EE_REQUESTS
+    country, start_yr, country_shape, protected, tag_code, n_workers=N_PIECE_WORKERS
 ):
     """One results row (COLUMNS) for all protected pixels in the country, and their
     sums per tag code (merge_tag_sums): aggregate.pool_absolute of any set of tag rows
