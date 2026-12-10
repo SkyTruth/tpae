@@ -21,20 +21,31 @@ PIPELINE_SA=tpara-pipeline@$PROJECT.iam.gserviceaccount.com
 # a job's default task count to be at least its parallelism, so the default task count
 # equals the parallelism; the workflow sets the real task count for every run.
 STAGES="
-src/sites/clean_sites.py                              2  8Gi   1
-src/cells/get_treatment_cells.py                      2  8Gi   1
-src/cells/get_control_cells.py                        2  8Gi   1
-src/covariates/extract_cell_covariates.py             2  8Gi   1
-src/matching/MDM_match_cells.py                       8  16Gi  10
-src/absolute_effectiveness/absolute_effectiveness.py  2  8Gi   1
-src/relative_effectiveness/relative_effectiveness.py  2  8Gi   1
-src/sites/unchunker.py                                4  16Gi  1
-src/sites/chunker.py                                  2  8Gi   1
+src/sites/clean_sites.py                                2  8Gi   1
+src/cells/get_treatment_cells.py                        2  8Gi   1
+src/cells/get_control_cells.py                          2  8Gi   1
+src/covariates/extract_cell_covariates.py               2  8Gi   1
+src/matching/MDM_match_cells.py                         8  16Gi  10
+src/absolute_effectiveness/absolute_effectiveness.py    2  8Gi   1
+src/relative_effectiveness/relative_effectiveness.py    2  8Gi   1
+src/sites/unchunker.py                                  4  16Gi  1
+src/sites/chunker.py                                    2  8Gi   1
+src/national_stats/pipeline/clean_country.py            2  8Gi   1
+src/national_stats/pipeline/get_treatment_cells.py      2  8Gi   1
+src/national_stats/pipeline/get_control_cells.py        2  8Gi   1
+src/national_stats/pipeline/extract_cell_covariates.py  2  8Gi   1
+src/national_stats/pipeline/MDM_match_cells.py          8  16Gi  10
+src/national_stats/pipeline/relative_effectiveness.py   2  8Gi   1
+src/national_stats/pipeline/absolute_effectiveness.py   2  8Gi   1
+src/national_stats/pipeline/unchunker.py                4  16Gi  1
+src/national_stats/pipeline/chunker.py                  2  8Gi   1
 "
 
 echo "$STAGES" | while read -r script cpu memory parallelism; do
   [ -z "$script" ] && continue
   job=$(basename "$script" .py | tr '[:upper:]_' '[:lower:]-')
+  # Several national scripts share a name with a site script
+  case $script in src/national_stats/*) job=national-$job ;; esac
   gcloud run jobs deploy "$job" \
     --project=$PROJECT --region=$REGION \
     --image="$IMAGE" --args="$script" \
