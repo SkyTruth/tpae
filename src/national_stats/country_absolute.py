@@ -263,6 +263,9 @@ def pa_region(piece):
     near = shapely.union_all(
         [shapely.box(*padded_bounds(box, PA_BOX_MARGIN_M)) for box in boxes]
     )
+    # Within the piece's bounds, so no box crosses the antimeridian
+    bounds = padded_bounds(shape(piece.toGeoJSON()).bounds, PA_BOX_MARGIN_M)
+    near = near.intersection(shapely.box(*bounds))
     # Short edges, so Earth Engine's geodesic edges stay on the boxes' edges
     near = shapely.segmentize(near, PA_BOX_SEGMENT_DEG)
     return piece.intersection(ee_geometry(near), ee.ErrorMargin(1))
