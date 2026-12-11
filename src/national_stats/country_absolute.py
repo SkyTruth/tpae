@@ -9,6 +9,7 @@ import re
 import ee
 import numpy as np
 import pandas as pd
+import shapely
 from shapely.geometry import shape
 
 from absolute_effectiveness.absolute_effectiveness import (
@@ -25,9 +26,15 @@ from national_stats.country_cells import (
     IUCN_OTHER,
     N_PIECE_WORKERS,
     map_pieces,
+    national_pas,
     tag_images,
 )
-from sites.site_selector import bounds_region, site_chunks
+from sites.site_selector import (
+    bounds_region,
+    ee_geometry,
+    padded_bounds,
+    site_chunks,
+)
 from utils.retries import with_retries
 from utils.variables import (
     ANALYSIS_END_YR,
@@ -42,6 +49,12 @@ from utils.variables import (
 COLUMNS = ["country", *SITE_COLUMNS[1:]]
 # Width (km) of the pieces the absolute sums are reduced over
 PIECE_KM = 200
+# Margin (m) around a piece's PA bounding boxes that the piece is reduced within
+PA_BOX_MARGIN_M = 2000
+# Error (m) allowed in the PA bounding boxes
+PA_BOX_MAX_ERROR_M = 100
+# Longest edge (degrees) of the PA boxes sent to Earth Engine
+PA_BOX_SEGMENT_DEG = 0.1
 # Masks whose areas are summed per group
 AREA_NAMES = ("habitat_end", "land", "loss", "habitat_start", "no_land_cover")
 # Area (km²) and intactness sums behind a row's scores, for pooling countries, and
@@ -217,6 +230,44 @@ def at_antimeridian(piece):
     return shape(piece.toGeoJSON()).bounds[0] <= -180 + 1e-9
 
 
+def pa_boxes(piece):
+    """[west, south, east, north] bounding boxes (EPSG:4326) of the dated and re-dated
+    PAs that intersect piece (national_pas), which hold all its protected land. A box
+    that crosses ±180° longitude spans every longitude."""
+    pas = national_pas(piece)
+    features = (
+        pas["dated"]
+        .merge(pas["redated"])
+        .map(lambda f: ee.Feature(f.geometry().bounds(PA_BOX_MAX_ERROR_M)))
+    )
+    table = ee.data.computeFeatures(
+        {"expression": features, "fileFormat": "GEOPANDAS_GEODATAFRAME"}
+    )
+    if table.empty:
+        return []
+    boxes = table.geometry.bounds.to_numpy()
+    # Boxes past ±180° or wider than 180° cross the antimeridian
+    west, east = boxes[:, 0], boxes[:, 2]
+    crosses = (west < -180) | (east > 180) | (east - west > 180)
+    boxes[crosses, 0], boxes[crosses, 2] = -180, 180
+    return boxes.tolist()
+
+
+def pa_region(piece):
+    """The part of piece (an Earth Engine geometry) within PA_BOX_MARGIN_M of its PAs'
+    bounding boxes (pa_boxes), keeping the piece's own edges, or None if no PA
+    intersects it."""
+    boxes = pa_boxes(piece)
+    if not boxes:
+        return None
+    near = shapely.union_all(
+        [shapely.box(*padded_bounds(box, PA_BOX_MARGIN_M)) for box in boxes]
+    )
+    # Short edges, so Earth Engine's geodesic edges stay on the boxes' edges
+    near = shapely.segmentize(near, PA_BOX_SEGMENT_DEG)
+    return piece.intersection(ee_geometry(near), ee.ErrorMargin(1))
+
+
 def analyze_country(
     country, start_yr, country_shape, protected, tag_code, n_workers=N_PIECE_WORKERS
 ):
@@ -226,12 +277,13 @@ def analyze_country(
 
     country_shape: the country's shapely geometry (EPSG:4326), cut into PIECE_KM
     site_chunks pieces; protected: 0/1 protected land image
-    (country_cells.protected_land); tag_code: tag_code_image. Three requests per piece
-    (areas by group, areas by tag code, and intactness by tag code), n_workers pieces
-    at a time; a piece too heavy to finish is split (map_pieces), and a piece starting
-    at -180° longitude is read in other projections (at_antimeridian). The country's
-    intactness sums are those of all its tag codes. Raises NoLandCoverError if no
-    protected land has land cover.
+    (country_cells.protected_land); tag_code: tag_code_image. Each piece is reduced
+    only near its PAs (pa_region), and skipped if it has none: one request for its
+    PAs' boxes, then three (areas by group, areas by tag code, and intactness by tag
+    code), n_workers pieces at a time. A piece too heavy to finish is split
+    (map_pieces), and a piece starting at -180° longitude is read in other
+    projections (at_antimeridian). The country's intactness sums are those of all its
+    tag codes. Raises NoLandCoverError if no protected land has land cover.
     """
     row = {"country": country, "start_year": start_yr, "end_year": ANALYSIS_END_YR}
     pieces = site_chunks(country_shape, PIECE_KM)
@@ -250,7 +302,11 @@ def analyze_country(
     ).updateMask(protected)
 
     def piece_sums(piece):
-        site = (ee.FeatureCollection(piece), piece)
+        region = pa_region(piece)
+        if region is None:
+            return {}, {}, {}
+        # Clipped to the piece and reduced over its part near PAs
+        site = (ee.FeatureCollection(piece), region)
         if at_antimeridian(piece):
             areas, intact, crs = antimeridian_loss_analyzer, am_intactness, am.crs
         else:
@@ -258,7 +314,7 @@ def analyze_country(
         return (
             areas.sum_areas_by_group_km2(site, masks, rasters["group"]),
             areas.sum_areas_by_group_km2(site, masks, tag_code),
-            intactness_sums_by_group(intact, tag_code, piece, crs),
+            intactness_sums_by_group(intact, tag_code, region, crs),
         )
 
     print(f"{country}: {len(pieces)} piece(s), {n_workers} at a time")
