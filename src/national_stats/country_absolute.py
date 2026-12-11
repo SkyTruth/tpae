@@ -4,9 +4,12 @@ results absolute_effectiveness.py computes for a site, for every PA pixel in the
 country, reduced over the country in grid pieces (site_chunks).
 """
 
+import re
+
 import ee
 import numpy as np
 import pandas as pd
+from shapely.geometry import shape
 
 from absolute_effectiveness.absolute_effectiveness import (
     COLUMNS as SITE_COLUMNS,
@@ -30,6 +33,7 @@ from utils.variables import (
     ANALYSIS_END_YR,
     BIOME_ASSET_ID,
     BIOME_LABELS,
+    EE_CRS_METERS,
     GLC_LABELS,
     KERNEL_RADIUS_M,
 )
@@ -59,6 +63,17 @@ NO_BIOME = "no biome"
 processor = DataProcessor.from_gee_defaults()
 condition_analyzer = HabitatConditionAnalyzer()
 loss_analyzer = HabitatLossAnalyzer()
+
+# EE_CRS_METERS centred on 180° longitude, with the same pixel areas
+CRS_AT_ANTIMERIDIAN = re.sub(
+    r',\s*AUTHORITY\["EPSG","6933"\]',
+    "",
+    EE_CRS_METERS.replace('"central_meridian",0]', '"central_meridian",180]'),
+)
+# Pieces starting at -180° longitude are read with areas in lat/lon and intactness in
+# CRS_AT_ANTIMERIDIAN; Earth Engine can't read them across EE_CRS_METERS's edge
+antimeridian_loss_analyzer = HabitatLossAnalyzer(crs="EPSG:4326")
+antimeridian_condition_analyzer = HabitatConditionAnalyzer(crs=CRS_AT_ANTIMERIDIAN)
 
 
 def country_rasters(inputs_region, start_yr):
@@ -197,6 +212,11 @@ def land_cover_drop_reason(inputs_region):
     return None if n_images else "no land cover images over the country"
 
 
+def at_antimeridian(piece):
+    """True if piece (an Earth Engine geometry) starts at -180° longitude."""
+    return shape(piece.toGeoJSON()).bounds[0] <= -180 + 1e-9
+
+
 def analyze_country(
     country, start_yr, country_shape, protected, tag_code, n_workers=N_PIECE_WORKERS
 ):
@@ -206,10 +226,12 @@ def analyze_country(
 
     country_shape: the country's shapely geometry (EPSG:4326), cut into PIECE_KM
     site_chunks pieces; protected: 0/1 protected land image
-    (country_cells.protected_land); tag_code: tag_code_image. Three requests per piece (areas by group, areas by tag
-    code, and intactness by tag code), n_workers pieces at a time; a piece too heavy to
-    finish is split (map_pieces). The country's intactness sums are those of all its
-    tag codes. Raises NoLandCoverError if no protected land has land cover.
+    (country_cells.protected_land); tag_code: tag_code_image. Three requests per piece
+    (areas by group, areas by tag code, and intactness by tag code), n_workers pieces
+    at a time; a piece too heavy to finish is split (map_pieces), and a piece starting
+    at -180° longitude is read in other projections (at_antimeridian). The country's
+    intactness sums are those of all its tag codes. Raises NoLandCoverError if no
+    protected land has land cover.
     """
     row = {"country": country, "start_year": start_yr, "end_year": ANALYSIS_END_YR}
     pieces = site_chunks(country_shape, PIECE_KM)
@@ -222,13 +244,21 @@ def analyze_country(
     # Masks count only protected pixels
     masks = {name: rasters[name].updateMask(protected) for name in AREA_NAMES}
     intactness = rasters["intactness"].updateMask(protected)
+    am = antimeridian_condition_analyzer
+    am_intactness = am.get_intactness_raster(
+        rasters["habitat_end"], am.build_kernel(), processor.get_land_mask()
+    ).updateMask(protected)
 
     def piece_sums(piece):
         site = (ee.FeatureCollection(piece), piece)
+        if at_antimeridian(piece):
+            areas, intact, crs = antimeridian_loss_analyzer, am_intactness, am.crs
+        else:
+            areas, intact, crs = loss_analyzer, intactness, condition_analyzer.crs
         return (
-            loss_analyzer.sum_areas_by_group_km2(site, masks, rasters["group"]),
-            loss_analyzer.sum_areas_by_group_km2(site, masks, tag_code),
-            intactness_sums_by_group(intactness, tag_code, piece),
+            areas.sum_areas_by_group_km2(site, masks, rasters["group"]),
+            areas.sum_areas_by_group_km2(site, masks, tag_code),
+            intactness_sums_by_group(intact, tag_code, piece, crs),
         )
 
     print(f"{country}: {len(pieces)} piece(s), {n_workers} at a time")
@@ -339,9 +369,11 @@ def group_land(tag_table):
     )
 
 
-def intactness_sums_by_group(intactness, group_image, region):
+def intactness_sums_by_group(
+    intactness, group_image, region, crs=condition_analyzer.crs
+):
     """condition_analyzer.intactness_sums per value of the integer group_image, in one
-    request: {group: (sum of intactness, sum of pixel weights)}."""
+    request in crs: {group: (sum of intactness, sum of pixel weights)}."""
     groups = (
         intactness.addBands(group_image.unmask(0).int().rename("group"))
         .reduceRegion(
@@ -350,7 +382,7 @@ def intactness_sums_by_group(intactness, group_image, region):
             .group(groupField=1, groupName="group"),
             region,
             scale=condition_analyzer.intactness_scale_m,
-            crs=condition_analyzer.crs,
+            crs=crs,
             maxPixels=condition_analyzer.max_pixels,
             tileScale=condition_analyzer.tile_scale,
         )
