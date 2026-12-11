@@ -11,6 +11,11 @@ Saves to GCS:
   designation year and size bin, for group results (from the same requests,
   NATIONAL_TAG_SUMS_TEMPLATE, parquet).
 
+Each piece's sums are saved to NATIONAL_ABSOLUTE_PIECES_TEMPLATE as it finishes, and
+every piece is tried before the step fails, so a rerun computes only the pieces that
+didn't finish; the saved pieces are deleted once the country's results are saved. After
+a change to the sums of pieces that finished, delete them before rerunning.
+
 Needs only the cleaned country, so a country dropped from the relative steps still gets
 absolute results. A country with no protected land under land cover gets no results: it
 is recorded as dropped here (dropped_countries), and its results from an earlier run are
@@ -35,6 +40,7 @@ from national_stats.country_absolute import (
     SUM_COLUMNS,
     NoLandCoverError,
     analyze_country,
+    clear_checkpoints,
     tag_code_image,
 )
 from national_stats.country_cells import national_pas, protected_land
@@ -47,6 +53,7 @@ from national_stats.pipeline.dropped_countries import (
 from sites.dropped_sites import failed_reason
 from utils.variables import (
     ANALYSIS_START_YR,
+    NATIONAL_ABSOLUTE_PIECES_TEMPLATE,
     NATIONAL_ABSOLUTE_RESULTS_TEMPLATE,
     NATIONAL_TAG_SUMS_TEMPLATE,
     PROJECT,
@@ -65,12 +72,19 @@ def absolute_effectiveness(country):
     protected = protected_land(pas)
     results_path = NATIONAL_ABSOLUTE_RESULTS_TEMPLATE.format(country=country)
     tag_sums_path = NATIONAL_TAG_SUMS_TEMPLATE.format(country=country)
+    checkpoint_dir = NATIONAL_ABSOLUTE_PIECES_TEMPLATE.format(country=country)
     try:
         row, tag_table = analyze_country(
-            country, ANALYSIS_START_YR, country_shape, protected, tag_code_image(pas)
+            country,
+            ANALYSIS_START_YR,
+            country_shape,
+            protected,
+            tag_code_image(pas),
+            checkpoint_dir=checkpoint_dir,
         )
     except NoLandCoverError as exc:
         remove_outputs([results_path, tag_sums_path])
+        clear_checkpoints(checkpoint_dir)
         return str(exc)
     # The codes' land adds up to the country's
     gap = abs(tag_table["land_km2"].sum() / row["land_km2"] - 1)
@@ -81,6 +95,7 @@ def absolute_effectiveness(country):
         results_path, index=False
     )
     tag_table.to_parquet(tag_sums_path, index=False)
+    clear_checkpoints(checkpoint_dir)
     print(
         f"{country}: {row['land_km2']:,.0f} km² of protected land "
         f"({row['no_land_cover_km2']:,.1f} km² without land cover left out), "

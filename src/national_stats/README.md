@@ -52,6 +52,7 @@ Notes:
 | `matches/` | `scored_pairs_mdm_CRI.parquet` | `relative_effectiveness.py` |
 | `relative_results/` | `relative_results_CRI.csv` | `relative_effectiveness.py` |
 | `absolute_results/` | `absolute_results_CRI.csv` (with the area and intactness sums), `tag_sums_CRI.parquet` | `absolute_effectiveness.py` |
+| `absolute_pieces/` | `CRI/*.json` (one piece's sums each), only while the step runs or after it failed | `absolute_effectiveness.py` |
 | `global_results/` | `country_geoms.parquet`, `pa_tables.parquet`, `treatment_counts.csv`, `diagnostics.csv`, `report_card.csv`, `relative_results.csv`, `absolute_results.csv`, `tag_sums.parquet`, `dropped_countries.csv`, `summary.json` | `unchunker.py` |
 
 ## Dropped and absolute-only countries
@@ -60,6 +61,7 @@ Every cleaned country gets absolute results. A country that fails a relative ste
 
 - **Drop records.** `pipeline/dropped_countries.py` keeps the site run's table (country, step, reason), one file per country, and each step's dependencies (`DEPENDS_ON`). A step skips a country dropped at any step it depends on, so absolute effectiveness skips only countries dropped at cleaning. Recording a step clears the records of the steps that depend on it.
 - **Stale outputs.** A step that drops a country deletes its own outputs from an earlier run, so later steps can't read them. The treatment counts, match diagnostics and report card are kept, as the record of why.
+- **Absolute reruns.** The absolute step saves each piece's sums in `absolute_pieces/` as it finishes and tries every piece before failing, naming the pieces that failed. A rerun with the same WDPA release recomputes only the missing pieces. The folder is deleted once the country's results are saved. After a code change to the sums of pieces that already finished, delete the folder before rerunning.
 - **Why a country might be dropped or absolute-only:**
   - cleaning: no PAs (Terrestrial or Coastal), so no results;
   - absolute effectiveness: no protected land with land cover (`NoLandCoverError`), so no results;

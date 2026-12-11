@@ -4,9 +4,12 @@ results absolute_effectiveness.py computes for a site, for every PA pixel in the
 country, reduced over the country in grid pieces (site_chunks).
 """
 
+import hashlib
+import json
 import re
 
 import ee
+import fsspec
 import numpy as np
 import pandas as pd
 import shapely
@@ -43,6 +46,7 @@ from utils.variables import (
     EE_CRS_METERS,
     GLC_LABELS,
     KERNEL_RADIUS_M,
+    PAS_ASSET_ID,
 )
 
 # Results columns: absolute_effectiveness.py's, with country in place of site_id
@@ -271,8 +275,59 @@ def pa_region(piece):
     return piece.intersection(ee_geometry(near), ee.ErrorMargin(1))
 
 
+def piece_key(piece, context):
+    """File name of a piece's checkpoint: a hash of the piece (an Earth Engine geometry)
+    and context."""
+    text = json.dumps([piece.toGeoJSON(), context], sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:24] + ".json"
+
+
+def checkpointed(piece_sums, checkpoint_dir, context):
+    """piece_sums, with each piece's sums written to a file in checkpoint_dir
+    (piece_key) and read from it instead if written before; and the names of the files
+    written before."""
+    fs, root = fsspec.core.url_to_fs(checkpoint_dir)
+    root = root.rstrip("/")
+    try:
+        saved = {path.rsplit("/", 1)[-1] for path in fs.ls(root, detail=False)}
+    except FileNotFoundError:
+        saved = set()
+    fs.makedirs(root, exist_ok=True)
+
+    def sums(piece):
+        path = f"{root}/{piece_key(piece, context)}"
+        if path.rsplit("/", 1)[-1] in saved:
+            with fs.open(path) as f:
+                group_areas, tag_areas, tag_intactness = json.load(f)
+            # JSON keys are strings and pairs are lists
+            return (
+                {int(code): areas for code, areas in group_areas.items()},
+                {int(code): areas for code, areas in tag_areas.items()},
+                {int(code): tuple(sums) for code, sums in tag_intactness.items()},
+            )
+        result = piece_sums(piece)
+        with fs.open(path, "w") as f:
+            json.dump(result, f)
+        return result
+
+    return sums, saved
+
+
+def clear_checkpoints(checkpoint_dir):
+    """Delete the piece checkpoints in checkpoint_dir, if any."""
+    fs, root = fsspec.core.url_to_fs(checkpoint_dir)
+    if fs.exists(root):
+        fs.rm(root, recursive=True)
+
+
 def analyze_country(
-    country, start_yr, country_shape, protected, tag_code, n_workers=N_PIECE_WORKERS
+    country,
+    start_yr,
+    country_shape,
+    protected,
+    tag_code,
+    n_workers=N_PIECE_WORKERS,
+    checkpoint_dir=None,
 ):
     """One results row (COLUMNS) for all protected pixels in the country, and their
     sums per tag code (merge_tag_sums): aggregate.pool_absolute of any set of tag rows
@@ -287,6 +342,12 @@ def analyze_country(
     (map_pieces), and a piece starting at -180° longitude is read in other
     projections (at_antimeridian). The country's intactness sums are those of all its
     tag codes. Raises NoLandCoverError if no protected land has land cover.
+
+    With checkpoint_dir, for protected and tag_code made from the country's
+    national_pas: each piece's sums are saved there as it finishes, and read back
+    instead of recomputed on a later call with the same start_yr and WDPA release
+    (checkpointed); and every piece is tried before failing (map_pieces keep_going).
+    Delete them (clear_checkpoints) after a change to the sums of pieces that finished.
     """
     row = {"country": country, "start_year": start_yr, "end_year": ANALYSIS_END_YR}
     pieces = site_chunks(country_shape, PIECE_KM)
@@ -320,8 +381,17 @@ def analyze_country(
             intactness_sums_by_group(intact, tag_code, region, crs),
         )
 
-    print(f"{country}: {len(pieces)} piece(s), {n_workers} at a time")
-    results = map_pieces(piece_sums, pieces, "Piece", n_workers, PIECE_KM)
+    sums_fn, saved_note = piece_sums, ""
+    if checkpoint_dir:
+        wdpa = with_retries(ee.data.getAsset, PAS_ASSET_ID, label="WDPA asset")
+        context = [start_yr, wdpa["updateTime"]]
+        sums_fn, saved = checkpointed(piece_sums, checkpoint_dir, context)
+        n_saved = sum(piece_key(piece, context) in saved for piece in pieces)
+        saved_note = f", {n_saved} already saved in {checkpoint_dir}"
+    print(f"{country}: {len(pieces)} piece(s){saved_note}, {n_workers} at a time")
+    results = map_pieces(
+        sums_fn, pieces, "Piece", n_workers, PIECE_KM, keep_going=bool(checkpoint_dir)
+    )
     group_areas, tag_areas, tag_intactness = zip(*results)
 
     groups = merge_groups(group_areas)

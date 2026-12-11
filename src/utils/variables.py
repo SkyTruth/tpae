@@ -754,6 +754,8 @@ NATIONAL_ABSOLUTE_RESULTS_TEMPLATE = (
 NATIONAL_TAG_SUMS_TEMPLATE = (
     f"{NATIONAL_RUN_PREFIX}absolute_results/tag_sums_{{country}}.parquet"
 )
+# absolute_effectiveness.py: each piece's sums while the step runs, kept if it fails
+NATIONAL_ABSOLUTE_PIECES_TEMPLATE = f"{NATIONAL_RUN_PREFIX}absolute_pieces/{{country}}/"
 # Earth Engine request timeout (ms); a request with no response by then is not retried
 EE_DEADLINE_MS = 360_000
 # Number of Earth Engine requests to run at once

@@ -80,6 +80,8 @@ TREATMENT_OVERSAMPLE = 2
 N_PIECE_WORKERS = 10
 # Narrowest piece (km) map_pieces splits a too-heavy piece into
 MIN_PIECE_KM = 25
+# Failed pieces named in map_pieces' error when it keeps going
+MAX_FAILED_NAMES = 5
 # Width (km) of the pieces PA attributes are read in
 PA_TABLE_PIECE_KM = 200
 # Table of the polygon parts of national_pa_features, with their land (km²)
@@ -318,12 +320,19 @@ def too_heavy(exc):
 
 
 def map_pieces(
-    fn, pieces, label, n_workers=N_PIECE_WORKERS, chunk_km=INTACTNESS_CHUNK_KM
+    fn,
+    pieces,
+    label,
+    n_workers=N_PIECE_WORKERS,
+    chunk_km=INTACTNESS_CHUNK_KM,
+    keep_going=False,
 ):
     """fn(piece) for each site_chunks piece (chunk_km wide), with retries, n_workers at
     a time; a piece too heavy to finish (too_heavy) is split into quarters, down to
     MIN_PIECE_KM wide. A list of fn's results, one per piece or part of a piece, for
-    results that add up across pieces."""
+    results that add up across pieces. A piece that fails stops the rest; with
+    keep_going, every piece is tried first, and the error names the pieces that
+    failed."""
 
     def run(piece, km, name):
         try:
@@ -339,15 +348,37 @@ def map_pieces(
                 for result in run(part, km / 2, f"{name}.{j}")
             ]
 
+    failed = []
+
+    def run_piece(i):
+        name = f"{label} {i}"
+        try:
+            return run(pieces[i], chunk_km, name)
+        except Exception as exc:
+            if not keep_going:
+                raise
+            print(f"{name}: failed ({exc})", flush=True)
+            failed.append((i, name, exc))
+            return []
+
     executor = ThreadPoolExecutor(max_workers=n_workers)
     try:
-        nested = executor.map(
-            lambda i: run(pieces[i], chunk_km, f"{label} {i}"), range(len(pieces))
-        )
-        return [result for results in nested for result in results]
+        nested = executor.map(run_piece, range(len(pieces)))
+        results = [result for piece_results in nested for result in piece_results]
     finally:
         # Stop unstarted requests if one failed or was interrupted
         executor.shutdown(cancel_futures=True)
+    if failed:
+        failed.sort(key=lambda f: f[0])
+        named = "; ".join(
+            f"{name} ({exc})" for _, name, exc in failed[:MAX_FAILED_NAMES]
+        )
+        more = len(failed) - MAX_FAILED_NAMES
+        raise RuntimeError(
+            f"{len(failed)} of {len(pieces)} pieces failed: {named}"
+            + (f"; and {more} more" if more > 0 else "")
+        ) from failed[0][2]
+    return results
 
 
 def allocate(n, sizes):
