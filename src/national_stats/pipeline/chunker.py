@@ -1,12 +1,16 @@
 """
 List every country for the national run, one per chunk, and save each country's chunk to
 NATIONAL_CHUNKS (Parquet in GCS) and the index of the last chunk to NATIONAL_CHUNKS_META
-(JSON). Chunks are numbered from 0: chunk n is the n-th country.
+(JSON). Chunks are numbered from 0: chunk n is the n-th country not in
+SKIPPED_COUNTRIES.
 
 Countries are the features of COUNTRY_BOUNDARIES_ASSET_ID (geoBoundaries ADM0, by
-shapeGroup), sorted by area, largest first, so the longest-running countries start first
-when tasks start in chunk order. Each step script runs one country (--country), and
-load_chunk_country gives the country of a chunk.
+shapeGroup), sorted by area, smallest first. Those in EXCLUDED_COUNTRIES are left out of
+the table, so they are neither run nor merged into the results (unchunker.py checks only
+the countries listed). A country in SKIPPED_COUNTRIES is listed
+without a chunk, so a run over chunks 0 to the last chunk index leaves it out, while
+unchunker.py still checks and merges its outputs. Each step script runs one country
+(--country), and load_chunk_country gives the country of a chunk.
 
 Run once, before clean_country.py. The table records the WDPA release and boundaries
 asset, which every country's clean_country summary must match (unchunker.py).
@@ -40,6 +44,10 @@ from utils.variables import (
 
 # Largest error (m) of the boundary areas that order the chunks
 AREA_MAX_ERROR_M = 1000
+# Countries listed without a chunk (ISO3), e.g. ones already run
+SKIPPED_COUNTRIES = ["RUS"]
+# Countries left out of the table, the run and its results (ISO3)
+EXCLUDED_COUNTRIES = ["ATA"]
 
 
 def country_areas():
@@ -66,27 +74,35 @@ def country_areas():
 
 
 def save_chunks(chunks_path=NATIONAL_CHUNKS, meta_path=NATIONAL_CHUNKS_META):
-    """Assign every country to its own chunk, largest first, and save the table and the
-    last chunk index."""
+    """Assign every country not in SKIPPED_COUNTRIES to its own chunk, smallest first,
+    and save the table, with the skipped countries but no chunk and without the
+    EXCLUDED_COUNTRIES, and the last chunk index."""
     init_ee(PROJECT)
     wdpa = with_retries(ee.data.getAsset, PAS_ASSET_ID, label="WDPA asset")
+    countries = country_areas()
     countries = (
-        country_areas()
-        .sort_values(["area_km2", "country"], ascending=[False, True])
+        countries[~countries["country"].isin(EXCLUDED_COUNTRIES)]
+        .sort_values(["area_km2", "country"])
         .reset_index(drop=True)
     )
-    countries.insert(1, "chunk", range(len(countries)))
+    kept = ~countries["country"].isin(SKIPPED_COUNTRIES)
+    chunks = pd.Series(pd.NA, index=countries.index, dtype="Int64")
+    chunks[kept] = range(kept.sum())
+    countries.insert(1, "chunk", chunks)
     countries["boundaries_asset_id"] = COUNTRY_BOUNDARIES_ASSET_ID
     countries["wdpa_update_time"] = wdpa["updateTime"]
 
     countries.to_parquet(chunks_path, index=False)
-    last_chunk_index = len(countries) - 1
+    last_chunk_index = int(countries["chunk"].max())
     with fsspec.open(meta_path, "w") as f:
         json.dump({"last_chunk_index": last_chunk_index}, f, indent=2)
-    largest = ", ".join(countries["country"].head(5))
+    smallest = ", ".join(countries.loc[kept, "country"].head(5))
+    skipped = ", ".join(countries.loc[~kept, "country"]) or "none"
+    excluded = ", ".join(EXCLUDED_COUNTRIES) or "none"
     print(
-        f"Saved {len(countries)} countries in chunks 0–{last_chunk_index} (largest "
-        f"first: {largest}, …) to {chunks_path}, and the last chunk index to "
+        f"Saved {len(countries)} countries to {chunks_path}, in chunks "
+        f"0–{last_chunk_index} (smallest first: {smallest}, …) except {skipped}, "
+        f"listed without a chunk; {excluded} left out; and the last chunk index to "
         f"{meta_path}"
     )
     return countries
