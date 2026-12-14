@@ -12,7 +12,7 @@ The processing pipeline is nine scripts in `src/national_stats/pipeline/`, run f
 
 | Step | Script | Runs | What it does |
 |---|---|---|---|
-| 0 | `chunker.py` | once | Lists every country (218 geoBoundaries ADM0 features), one per chunk, largest first, and records the WDPA release and boundaries asset |
+| 0 | `chunker.py` | once | Lists the countries (the 218 geoBoundaries ADM0 features less Antarctica), one per chunk, smallest first, with Russia listed but without a chunk, and records the WDPA release and boundaries asset |
 | 1 | `clean_country.py --country ISO3` | per country | Cleans the boundary, and saves the country's PAs and parent country |
 | 2 | `get_treatment_cells.py --country ISO3` | per country | Samples and tags the treatment cells |
 | 3 | `get_control_cells.py --country ISO3` | per country | Samples control cells in the country and across the border |
@@ -23,10 +23,12 @@ The processing pipeline is nine scripts in `src/national_stats/pipeline/`, run f
 | 8 | `unchunker.py` | once | Checks every country's outputs and merges them (`--allow-partial` while the run is in progress) |
 
 Notes:
-- **Chunking is set up to mirror the site-level run, but each "chunk" is one country.** Each country is represented by its 3-letter ISO3 code (e.g. BRA for Brazil). This ISO3 code, `country`, is analogous to `SITE_ID` in the site-level run. Each `country` code then maps to a `chunk` ID. Chunk n is the n-th row of `gs://tpara/national_run/chunks/country_chunks.parquet`, and `chunker.load_chunk_country(n)` returns its ISO3. The step scripts take only `--country`.
+- **Chunking is set up to mirror the site-level run, but each "chunk" is one country.** Each country is represented by its 3-letter ISO3 code (e.g. BRA for Brazil). This ISO3 code, `country`, is analogous to `SITE_ID` in the site-level run. Each `country` code then maps to a `chunk` ID in `gs://tpara/national_run/chunks/country_chunks.parquet`, numbered from 0, and `chunker.load_chunk_country(n)` returns the ISO3 of chunk n. The step scripts take only `--country`.
 - **One step at a time per country.** Steps 1–7 run in order, each after the step before has finished for that country. No two steps may run for the same country at once.
 
-- Chunking orders countries by size, with the largest first.
+- **Chunk order and exclusions.** Chunks go from the smallest country to the largest.
+  - `chunker.SKIPPED_COUNTRIES` (Russia, run on its own) are listed with a blank chunk, so a run over chunks 0 to the last chunk index leaves them out, while the unchunker still checks and merges their outputs.
+  - `chunker.EXCLUDED_COUNTRIES` (Antarctica) are left out of the table, so they are neither run nor in any results.
 
 - **After a new WDPA release,** re-export the one-time assets before the run (see *One-time assets*).
 
