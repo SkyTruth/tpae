@@ -11,13 +11,12 @@ MIN_TREATMENT_CELLS treatment cells kept after covariate extraction, or matched,
 dropped (recorded in DROPPED_SITES); dropped sites' saved match outputs are deleted.
 """
 
-# Save the diagnostics CSV and report card to GCS; otherwise only print the summary
-save_diagnostics = True
 # Save each site's match table and matched cells to GCS (matches/<group>/), replacing any saved by an earlier run
 save_match_outputs = True
 # Number of sites matched at once, one process each (None = one per CPU core)
 n_workers = None
 
+import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import redirect_stdout
 from io import StringIO
@@ -111,7 +110,7 @@ def match_site(site_id, site_cells):
     return row, dropped, log.getvalue()
 
 
-def main():
+def main(save_diagnostics=True):
     site_ids = load_site_ids()
     # Sites dropped before matching, and those dropped here
     dropped_before = load_dropped(steps=["treatment_cells"])
@@ -181,10 +180,17 @@ def main():
     if save_diagnostics:
         print(f"\nSaved to {MATCH_DIAGNOSTICS} and {MATCH_REPORT_CARD}")
     else:
-        print("\nDiagnostics not saved (save_diagnostics = False)")
+        print("\nDiagnostics not saved (--no-save-diagnostics)")
     if save_match_outputs:
         print(f"Match outputs saved to {matches_folder}")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--save-diagnostics",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="save the diagnostics CSV and report card to GCS; otherwise only print the summary",
+    )
+    main(save_diagnostics=parser.parse_args().save_diagnostics)
