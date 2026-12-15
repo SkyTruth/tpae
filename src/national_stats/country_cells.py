@@ -545,7 +545,8 @@ def tag_images(pas):
 
 def tag_treatment_cells(cells, pas):
     """cells with the tag_images of the pixels in them, read at INTERIOR_SCALE_M, in
-    batches of TAG_BATCH_SIZE:
+    batches of TAG_BATCH_SIZE; a batch too heavy to finish (too_heavy) is split in
+    half, down to single cells:
     - iucn_cat: the strictest IUCN category (IUCN_ORDER, else IUCN_OTHER);
     - designation_year: the earliest designation year, or NaN on land dated only by
       the December 2017 WDPA;
@@ -573,13 +574,35 @@ def tag_treatment_cells(cells, pas):
             {"expression": tagged, "fileFormat": "PANDAS_DATAFRAME"}
         )
 
+    def tag_or_split(batch, name):
+        try:
+            return with_retries(tag_batch, batch, label=name)
+        except Exception as exc:
+            if not too_heavy(exc) or len(batch) < 2:
+                raise
+            half = len(batch) // 2
+            print(f"{name}: too heavy ({exc}); split in half", flush=True)
+            return pd.concat(
+                [
+                    tag_or_split(batch.iloc[:half], f"{name}.0"),
+                    tag_or_split(batch.iloc[half:], f"{name}.1"),
+                ]
+            )
+
     cells_m = cells.to_crs(GPD_CRS_METERS).reset_index(drop=True)
     batches = [
         cells_m.iloc[i : i + TAG_BATCH_SIZE]
         for i in range(0, len(cells_m), TAG_BATCH_SIZE)
     ]
+    with ThreadPoolExecutor(N_PIECE_WORKERS) as executor:
+        parts = list(
+            executor.map(
+                lambda i: tag_or_split(batches[i], f"Tag batch {i}"),
+                range(len(batches)),
+            )
+        )
     tags = (
-        pd.concat(map_requests(tag_batch, batches, "Tag batch"))
+        pd.concat(parts)
         .set_index("row")
         .reindex(range(len(cells)), columns=["iucn_rank_min", "year_min", "size_max"])
     )
