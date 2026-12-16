@@ -82,7 +82,9 @@ def load_tables(prefix=NATIONAL_GLOBAL_RESULTS_PREFIX, chunks_path=NATIONAL_CHUN
     counts and match diagnostics indexed by country, each country's name and parent
     country, the tag sums, and the reason each country left the relative track."""
     tables = {
-        name: pd.read_csv(f"{prefix}{name}.csv").set_index("country")
+        name: pd.read_csv(f"{prefix}{name}.csv", dtype={"country": str}).set_index(
+            "country"
+        )
         for name in (
             "absolute_results",
             "relative_results",
@@ -97,7 +99,7 @@ def load_tables(prefix=NATIONAL_GLOBAL_RESULTS_PREFIX, chunks_path=NATIONAL_CHUN
         chunks_path, columns=["country", "name"]
     ).set_index("country")["name"]
     tables["tag_sums"] = pd.read_parquet(f"{prefix}tag_sums.parquet")
-    dropped = pd.read_csv(f"{prefix}dropped_countries.csv")
+    dropped = pd.read_csv(f"{prefix}dropped_countries.csv", dtype={"country": str})
     tables["relative_drop"] = (
         dropped[dropped["step"].isin(RELATIVE_STEPS)]
         .groupby("country")["reason"]

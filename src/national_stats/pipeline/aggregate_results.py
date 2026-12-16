@@ -141,11 +141,14 @@ def group_table(group_rows, tag_rows, checks):
 
 def aggregate_results(checks=GATE_COLUMNS, prefix=PREFIX):
     """World, national tier share, balance and group tables."""
+    # Codes like 113 stay text
     rows = with_relative_columns(
-        pd.read_csv(f"{prefix}national_results.csv").set_index("country")
+        pd.read_csv(f"{prefix}national_results.csv", dtype={"country": str}).set_index(
+            "country"
+        )
     )
     group_rows = with_relative_columns(
-        pd.read_csv(f"{prefix}country_group_results.csv")
+        pd.read_csv(f"{prefix}country_group_results.csv", dtype={"country": str})
     )
     tag_rows = pd.read_parquet(f"{prefix}tag_sums.parquet")
     world, shares, balance = world_tables(rows, checks)

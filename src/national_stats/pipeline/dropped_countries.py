@@ -45,7 +45,7 @@ def dropped_path(country):
 def read_dropped(country):
     """The steps that dropped the country (empty if none recorded yet)."""
     try:
-        return pd.read_csv(dropped_path(country))
+        return pd.read_csv(dropped_path(country), dtype={"country": str})
     except FileNotFoundError:
         return pd.DataFrame(columns=COLUMNS)
 

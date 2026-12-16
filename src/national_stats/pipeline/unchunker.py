@@ -162,7 +162,7 @@ def country_paths(country):
 def read_dropped(path):
     """A country's dropped steps (empty if none recorded)."""
     try:
-        return pd.read_csv(path)
+        return pd.read_csv(path, dtype={"country": str})
     except FileNotFoundError:
         return pd.DataFrame(columns=DROPPED_COLUMNS)
 
@@ -186,7 +186,8 @@ def read_table(name, path):
         return pd.read_parquet(path)
     if path.endswith(".json"):
         return pd.DataFrame([read_json(path)])
-    return pd.read_csv(path)
+    # Codes like 113 stay text
+    return pd.read_csv(path, dtype={"country": str})
 
 
 def check_country(country, wdpa_update_time, boundaries_asset_id):
