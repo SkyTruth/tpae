@@ -59,6 +59,10 @@ PA_BOX_MARGIN_M = 2000
 PA_BOX_MAX_ERROR_M = 100
 # Longest edge (degrees) of the PA boxes sent to Earth Engine
 PA_BOX_SEGMENT_DEG = 0.1
+# tileScale for a piece that runs out of memory at the defaults
+HEAVY_TILE_SCALE = 16
+# Earth Engine errors for a request that ran out of memory
+MEMORY_ERRORS = ("memory limit exceeded", "memory capacity exceeded")
 # Masks whose areas are summed per group
 AREA_NAMES = ("habitat_end", "land", "loss", "habitat_start", "no_land_cover")
 # Area (km²) and intactness sums behind a row's scores, for pooling countries, and
@@ -338,8 +342,10 @@ def analyze_country(
     (country_cells.protected_land); tag_code: tag_code_image. Each piece is reduced
     only near its PAs (pa_region), and skipped if it has none: one request for its
     PAs' boxes, then three (areas by group, areas by tag code, and intactness by tag
-    code), n_workers pieces at a time. A piece too heavy to finish is split
-    (map_pieces), and a piece starting at -180° longitude is read in other
+    code), n_workers pieces at a time. A piece that runs out of memory is read again
+    at HEAVY_TILE_SCALE (very detailed PAs need smaller tiles, not smaller pieces); a
+    piece still too heavy to finish is split (map_pieces), and a piece starting at
+    -180° longitude is read in other
     projections (at_antimeridian). The country's intactness sums are those of all its
     tag codes. Raises NoLandCoverError if no protected land has land cover.
 
@@ -365,21 +371,38 @@ def analyze_country(
         rasters["habitat_end"], am.build_kernel(), processor.get_land_mask()
     ).updateMask(protected)
 
-    def piece_sums(piece):
-        region = pa_region(piece)
-        if region is None:
-            return {}, {}, {}
+    def reduce_piece(piece, region, heavy=False):
         # Clipped to the piece and reduced over its part near PAs
         site = (ee.FeatureCollection(piece), region)
         if at_antimeridian(piece):
             areas, intact, crs = antimeridian_loss_analyzer, am_intactness, am.crs
         else:
             areas, intact, crs = loss_analyzer, intactness, condition_analyzer.crs
+        area_scale = HEAVY_TILE_SCALE if heavy else 1
+        intact_scale = HEAVY_TILE_SCALE if heavy else condition_analyzer.tile_scale
         return (
-            areas.sum_areas_by_group_km2(site, masks, rasters["group"]),
-            areas.sum_areas_by_group_km2(site, masks, tag_code),
-            intactness_sums_by_group(intact, tag_code, region, crs),
+            areas.sum_areas_by_group_km2(site, masks, rasters["group"], area_scale),
+            areas.sum_areas_by_group_km2(site, masks, tag_code, area_scale),
+            intactness_sums_by_group(intact, tag_code, region, crs, intact_scale),
         )
+
+    def piece_sums(piece):
+        region = pa_region(piece)
+        if region is None:
+            return {}, {}, {}
+        try:
+            return reduce_piece(piece, region)
+        except Exception as exc:
+            if not any(text in str(exc) for text in MEMORY_ERRORS):
+                raise
+            bounds = [round(b, 2) for b in shape(piece.toGeoJSON()).bounds]
+            print(
+                f"{country}: piece at {bounds} out of memory; "
+                f"retrying at tileScale {HEAVY_TILE_SCALE}",
+                flush=True,
+            )
+        # Smaller tiles, for very detailed PAs that smaller pieces don't help with
+        return reduce_piece(piece, region, heavy=True)
 
     sums_fn, saved_note = piece_sums, ""
     if checkpoint_dir:
@@ -499,10 +522,15 @@ def group_land(tag_table):
 
 
 def intactness_sums_by_group(
-    intactness, group_image, region, crs=condition_analyzer.crs
+    intactness,
+    group_image,
+    region,
+    crs=condition_analyzer.crs,
+    tile_scale=condition_analyzer.tile_scale,
 ):
     """condition_analyzer.intactness_sums per value of the integer group_image, in one
-    request in crs: {group: (sum of intactness, sum of pixel weights)}."""
+    request in crs at Earth Engine's tile_scale: {group: (sum of intactness, sum of
+    pixel weights)}."""
     groups = (
         intactness.addBands(group_image.unmask(0).int().rename("group"))
         .reduceRegion(
@@ -513,7 +541,7 @@ def intactness_sums_by_group(
             scale=condition_analyzer.intactness_scale_m,
             crs=crs,
             maxPixels=condition_analyzer.max_pixels,
-            tileScale=condition_analyzer.tile_scale,
+            tileScale=tile_scale,
         )
         .get("groups")
         .getInfo()

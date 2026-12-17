@@ -107,12 +107,13 @@ class HabitatLossAnalyzer:
         }
         return binary.focalMin(**kwargs).focalMax(**kwargs)
 
-    def sum_areas_by_group_km2(self, site, masks, group_image):
+    def sum_areas_by_group_km2(self, site, masks, group_image, tile_scale=1):
         """Area (km2) within a site (from site_region) under each 0/1 mask in masks
         ({name: mask}) per value of the integer group_image, in one request:
         {group: {name: area}}.
 
-        Masked pixels count as 0 in masks and as group 0.
+        Masked pixels count as 0 in masks and as group 0. tile_scale: Earth Engine's
+        tileScale for the reduction.
         """
         names = list(masks)
         area_img = ee.Image.pixelArea().divide(KM2_PER_M2)
@@ -130,6 +131,7 @@ class HabitatLossAnalyzer:
                 scale=self.scale_m,
                 crs=self.crs,
                 maxPixels=self.max_pixels,
+                tileScale=tile_scale,
             )
             .get("groups")
             .getInfo()
