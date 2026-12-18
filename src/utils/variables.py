@@ -219,27 +219,31 @@ SITE_IDS_HOLDOUT65 = [
     1631,  # ARM
 ]
 
-# Site groups, keyed by group ID. A group is a list of SITE_IDs, or a list of
-# (column, operator, value) filters a site must all pass, with operators ==, !=, <, <=, >,
-# >=, in, not in, contains. Columns are WDPA attributes (applied to each feature), or
-# start_yr (applied to each cleaned site). clean_sites.py applies its own filters to
-# every group: sites in SITE_REALMS, not Proposed, with enough GIS_AREA for
-# MIN_TREATMENT_CELLS cells, and not designated too recently to analyze
+# Site groups, keyed by group ID, chosen from the eligible sites in SITE_CHUNKS. A group
+# is a list of SITE_IDs, or a list of (column, operator, value) filters on SITE_CHUNKS
+# columns (site_id, chunk, ISO3, gis_area_km2) a site must all pass, with operators
+# ==, !=, <, <=, >, >=, in, not in, contains. Chunk n of SITE_CHUNKS is the group
+# "chunk_<n>", with no entry here
 SITE_GROUPS = {
     "OG30": SITE_IDS_OG30,
     "65": SITE_IDS_65,
     "holdout65": SITE_IDS_HOLDOUT65,
-    "BOL": [("PRNT_ISO3", "==", "BOL")],
-    "BRA": [("PRNT_ISO3", "==", "BRA")],
+    "BOL": [("ISO3", "==", "BOL")],
+    "BRA": [("ISO3", "==", "BRA")],
+    "MEX": [("ISO3", "==", "MEX")],
 }
-# Active site group: change this one value to switch groups. The cleaned sites, treatment
-# and control cells, and experiment outputs are all tagged with it, so groups never
-# overwrite each other
-SITE_GROUP = "BRA"
+# Active site group ("chunk_<n>" or a key of SITE_GROUPS): change this one value to
+# switch groups. The cleaned sites, treatment and control cells, and experiment outputs
+# are all tagged with it, so groups never overwrite each other
+SITE_GROUP = "chunk_0"
 # Tolerance (m) for simplifying cleaned site boundaries
 SITE_SIMPLIFY_M = 15
 # WDPA realms (REALM) of the features used for sites; Marine is left out
 SITE_REALMS = ["Terrestrial", "Coastal"]
+# DESIG_ENG of PAs left out of sites and the control-cell mask
+MAB_DESIGNATION = "UNESCO-MAB Biosphere Reserve"
+# Smallest GIS_AREA sum (km2) of a site's features
+MIN_GIS_AREA_KM2 = 100
 
 # Habitat loss analysis period
 ANALYSIS_START_YR = 2018
@@ -491,9 +495,16 @@ COVARIATES = [
 ]
 
 # Parameters for MDM
-# Match diagnostics and report card for the active site group, written by MDM_match_cells.py
-MATCH_DIAGNOSTICS = f"gs://{GCS_BUCKET}/match_diagnostics/diagnostics_{SITE_GROUP}.csv"
-MATCH_REPORT_CARD = f"gs://{GCS_BUCKET}/match_diagnostics/report_card_{SITE_GROUP}.csv"
+# Match diagnostics and report card of a site group ({group}) and of the active one,
+# written by MDM_match_cells.py
+MATCH_DIAGNOSTICS_TEMPLATE = (
+    f"gs://{GCS_BUCKET}/match_diagnostics/diagnostics_{{group}}.csv"
+)
+MATCH_REPORT_CARD_TEMPLATE = (
+    f"gs://{GCS_BUCKET}/match_diagnostics/report_card_{{group}}.csv"
+)
+MATCH_DIAGNOSTICS = MATCH_DIAGNOSTICS_TEMPLATE.format(group=SITE_GROUP)
+MATCH_REPORT_CARD = MATCH_REPORT_CARD_TEMPLATE.format(group=SITE_GROUP)
 CALIPER_MDM = 2.0
 N_NEIGHBORS_MDM = 1  # number of control cells for every treatment cell
 # How in-caliper candidates are assigned under the reuse cap:
@@ -573,9 +584,8 @@ TREATMENT_SE_TARGET = 0.05  # e; n0 = 400 cells for very large sites
 MIN_LAND_FRACTION = 0.5  # drop treatment (and control) cells that are mostly water
 # Sites are dropped with fewer than this many land treatment cells available, kept after
 # covariate extraction, or matched
-MIN_TREATMENT_CELLS = 100
-# Smallest treatment sample: sites with fewer land cells than this take every land cell,
-# so small sites can still reach MIN_TREATMENT_CELLS matched cells
+MIN_TREATMENT_CELLS = 1
+# Smallest treatment sample: sites with fewer land cells than this take every land cell
 TREATMENT_SAMPLE_FLOOR = 200
 
 # Parameters for control cell sampling
@@ -604,14 +614,30 @@ REPO_DATA_DIR = "data/"
 
 # Inputs:
 # ----------
-# Cleaned geometries of the active site group, written by clean_sites.py, with a JSON
-# summary of the run (group, WDPA update times, counts)
+# Every eligible site and its chunk, and the index of the last chunk (chunks are numbered
+# from 0), written by chunker.py
+CHUNKS_PREFIX = "chunks/"  # stored in the GCS bucket
+SITE_CHUNKS = f"gs://{GCS_BUCKET}/{CHUNKS_PREFIX}site_chunks.parquet"
+CHUNKS_META = f"gs://{GCS_BUCKET}/{CHUNKS_PREFIX}chunks.json"
+# Paths ending in _TEMPLATE take a site group's name as {group}; the same names without
+# _TEMPLATE are the paths of the active SITE_GROUP
+# Cleaned geometries of a site group, written by clean_sites.py, with a JSON summary of
+# the run (group, WDPA update times, counts)
 SITE_GEOMS_PREFIX = "site_geoms/"  # stored in the GCS bucket
-SITE_GEOMS = f"gs://{GCS_BUCKET}/{SITE_GEOMS_PREFIX}site_geoms_{SITE_GROUP}.parquet"
-SITE_GEOMS_META = f"gs://{GCS_BUCKET}/{SITE_GEOMS_PREFIX}site_geoms_{SITE_GROUP}.json"
+SITE_GEOMS_TEMPLATE = (
+    f"gs://{GCS_BUCKET}/{SITE_GEOMS_PREFIX}site_geoms_{{group}}.parquet"
+)
+SITE_GEOMS_META_TEMPLATE = (
+    f"gs://{GCS_BUCKET}/{SITE_GEOMS_PREFIX}site_geoms_{{group}}.json"
+)
+SITE_GEOMS = SITE_GEOMS_TEMPLATE.format(group=SITE_GROUP)
+SITE_GEOMS_META = SITE_GEOMS_META_TEMPLATE.format(group=SITE_GROUP)
 # Sites dropped for too few treatment cells, with the step and reason, written by
 # get_treatment_cells.py and MDM_match_cells.py
-DROPPED_SITES = f"gs://{GCS_BUCKET}/{SITE_GEOMS_PREFIX}dropped_sites_{SITE_GROUP}.csv"
+DROPPED_SITES_TEMPLATE = (
+    f"gs://{GCS_BUCKET}/{SITE_GEOMS_PREFIX}dropped_sites_{{group}}.csv"
+)
+DROPPED_SITES = DROPPED_SITES_TEMPLATE.format(group=SITE_GROUP)
 
 # Outputs:
 # ----------
@@ -625,33 +651,46 @@ COVARIATE_STACK_BANDS = COVARIATES + ["land_frac"]
 # Treatment and control cells for the active site group, stored in the GCS bucket
 CELLS_PREFIX = "cells/"
 # get_treatment_cells.py
-TREATMENT_CELLS = (
-    f"gs://{GCS_BUCKET}/{CELLS_PREFIX}treatment_cells_{SITE_GROUP}.parquet"
+TREATMENT_CELLS_TEMPLATE = (
+    f"gs://{GCS_BUCKET}/{CELLS_PREFIX}treatment_cells_{{group}}.parquet"
 )
+TREATMENT_CELLS = TREATMENT_CELLS_TEMPLATE.format(group=SITE_GROUP)
 # get_control_cells.py
-CONTROL_CELLS = f"gs://{GCS_BUCKET}/{CELLS_PREFIX}control_cells_{SITE_GROUP}.parquet"
+CONTROL_CELLS_TEMPLATE = (
+    f"gs://{GCS_BUCKET}/{CELLS_PREFIX}control_cells_{{group}}.parquet"
+)
+CONTROL_CELLS = CONTROL_CELLS_TEMPLATE.format(group=SITE_GROUP)
 # extract_cell_covariates.py: covariates for each site's candidate cells, one file per
 # site, read by MDM_match_cells.py
 CELL_COVARIATES_PREFIX = f"cell_covariates/{SITE_GROUP}/"
-# MDM_match_cells.py (optional): each site's match table and matched cells
-MATCHES_PREFIX = f"matches/{SITE_GROUP}/"
+# MDM_match_cells.py (optional): each site's match table and matched cells;
+# relative_effectiveness.py: each site's scored pairs
+MATCHES_PREFIX_TEMPLATE = "matches/{group}/"
+MATCHES_PREFIX = MATCHES_PREFIX_TEMPLATE.format(group=SITE_GROUP)
 # absolute_effectiveness.py: one row of habitat condition and loss results per site
-ABSOLUTE_RESULTS = (
-    f"gs://{GCS_BUCKET}/absolute_results/absolute_results_{SITE_GROUP}.csv"
+ABSOLUTE_RESULTS_TEMPLATE = (
+    f"gs://{GCS_BUCKET}/absolute_results/absolute_results_{{group}}.csv"
 )
+ABSOLUTE_RESULTS = ABSOLUTE_RESULTS_TEMPLATE.format(group=SITE_GROUP)
 # relative_effectiveness.py: one row of relative scores per site
-RELATIVE_RESULTS = (
-    f"gs://{GCS_BUCKET}/relative_results/relative_results_{SITE_GROUP}.csv"
+RELATIVE_RESULTS_TEMPLATE = (
+    f"gs://{GCS_BUCKET}/relative_results/relative_results_{{group}}.csv"
 )
-# Earth Engine request timeout (ms), so a stalled request fails instead of hanging; longer
-# than Earth Engine's 5-minute limit, so a too-heavy computation fails with its own error
+RELATIVE_RESULTS = RELATIVE_RESULTS_TEMPLATE.format(group=SITE_GROUP)
+# unchunker.py: every chunk's tables merged, with dropped sites and a summary
+GLOBAL_RESULTS_PREFIX = f"gs://{GCS_BUCKET}/global_results/"
+# Earth Engine request timeout (ms); a request with no response by then is not retried
 EE_DEADLINE_MS = 360_000
 # Number of Earth Engine requests to run at once
 EE_N_WORKERS = 8
-# Attempts per site (or chunk of cells) for transient Earth Engine errors
-EE_MAX_ATTEMPTS = 3
-# Wait (s) before the first retry; doubles before each later one
+# Attempts per site (or chunk of cells) for transient Earth Engine errors other than
+# rate limits
+EE_MAX_ATTEMPTS = 5
+# Wait (s) before the first retry; doubles before each later one, up to EE_MAX_RETRY_WAIT_S
 EE_RETRY_WAIT_S = 30
+EE_MAX_RETRY_WAIT_S = 300
+# Total wait (s) for a rate-limited site (or chunk of cells) before it fails
+EE_RATE_LIMIT_MAX_WAIT_S = 3600
 
 # Archived:
 # ----------
