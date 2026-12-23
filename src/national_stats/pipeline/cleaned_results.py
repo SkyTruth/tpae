@@ -9,8 +9,8 @@ written to the same prefix:
   covariate balance, and relative condition, relative loss and avoided loss with SEs
   and CIs), its tier (aggregate.country_result), and, for a country without relative
   results in its tier, why (abs_only_reason);
-- country_group_results.csv: one row per country × group (IUCN category, biome, size
-  class and designation-year class):
+- country_group_results.csv: one row per country × group (IUCN category, biome, biome
+  group, size class and designation-year class):
   the group's protected land from the tag sums and, for a country with relative
   results, the group's own summary (group_summaries). A country without relative
   results gets land-only rows, so its groups count against coverage.

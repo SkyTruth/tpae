@@ -14,9 +14,9 @@ NATIONAL_GLOBAL_RESULTS_PREFIX, written to the same prefix:
   matching of each covariate over the included countries;
 - group_results.csv: the world's result again (tag "world"); the same for each continent
   (CONTINENTS), combining its countries whole as the world does; and for each IUCN
-  category, biome, size class and designation-year class: absolute scores pooled from
-  the tag sums, relative results combined from the country × group rows that pass the
-  gate, and the tier.
+  category, biome, biome group, size class and designation-year class: absolute scores
+  pooled from the tag sums, relative results combined from the country × group rows
+  that pass the gate, and the tier.
 
 The gate is GATE_COLUMNS less any checks given with --without (e.g. --without
 representative), applied to every country and country × group row; national tiers are
@@ -124,7 +124,7 @@ def world_tables(rows, checks):
 
 def group_table(group_rows, tag_rows, checks):
     """Absolute and relative results and the tier of each group of each tag (IUCN
-    category, biome, size class and designation-year class)."""
+    category, biome, biome group, size class and designation-year class)."""
     relative = group_results(group_rows, passes_gate(group_rows, checks))
     tag_keys = tag_groups(tag_rows)
     frames = []

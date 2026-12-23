@@ -132,10 +132,11 @@ Each country's treatment sample size is proportional to its protected land area 
 
 `aggregate.py`, run by `pipeline/aggregate_results.py`.
 
-**Combine the scores, then apply the tier rules; never combine tiers.** The world's protected land is treated as one site: its four scores combine the national scores, and the same thresholds, δ and tables give it a tier. Continents combine their countries the same way, and IUCN categories, biomes, size classes and designation-year classes combine their groups the same way.
+**Combine the scores, then apply the tier rules; never combine tiers.** The world's protected land is treated as one site: its four scores combine the national scores, and the same thresholds, δ and tables give it a tier. Continents combine their countries the same way, and IUCN categories, biomes, biome groups, size classes and designation-year classes combine their groups the same way.
 
-`group_results.csv` holds every grouping, one row per group: the world, continents, IUCN categories, biomes, size classes and designation-year classes. Absolute loss is saved both over the window and per year (`abs_loss_pct_per_year`, what the tier judges).
+`group_results.csv` holds every grouping, one row per group: the world, continents, IUCN categories, biomes, biome groups, size classes and designation-year classes. Absolute loss is saved both over the window and per year (`abs_loss_pct_per_year`, what the tier judges).
 
+- **Biome groups** (`country_absolute.BIOME_GROUPS`) merge related RESOLVE biomes into 7: tropical & subtropical forests (moist broadleaf, dry broadleaf, coniferous); temperate forests (broadleaf & mixed, conifer); boreal forests & tundra; grasslands, savannas & shrublands (tropical & subtropical, temperate, montane); flooded grasslands & mangroves; Mediterranean forests, woodlands & scrub; and deserts & xeric shrublands. Land outside every ecoregion stays "no biome".
 - **Size classes** (`country_absolute.SIZE_CLASSES`) by the land of the largest polygon part: under 100, 100–1,000, 1,000–10,000 and 10,000+ km². Smaller classes had too few matched cells for relative results.
 - **Designation-year classes** (`country_absolute.year_classes`): before 1950, then decades from the 1950s to the 2000s, 2010–2017, and "year unknown" for land dated only by the 2017 snapshot.
 - **Continents** (`continents.csv`): UN M49 regions with the Americas split into North America (with Central America and the Caribbean) and South America; Russia is in Europe. Areas M49 lacks (disputed areas, Kosovo, Taiwan) are placed by location. Each country counts whole in one continent, territories included (French Guiana counts with France, in Europe), since relative results can't be split.

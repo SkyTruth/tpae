@@ -81,6 +81,16 @@ SIZE_BINS_PER_DECADE = 10
 SIZE_BIN_OF_1_KM2 = 50
 # Biome group of protected land outside every RESOLVE ecoregion (tag code biome 0)
 NO_BIOME = "no biome"
+# Biome groups: name and the BIOME_NUMs (BIOME_LABELS) they merge
+BIOME_GROUPS = {
+    "Tropical & Subtropical Forests": [1, 2, 3],
+    "Temperate Forests": [4, 5],
+    "Boreal Forests & Tundra": [6, 11],
+    "Grasslands, Savannas & Shrublands": [7, 8, 10],
+    "Flooded Grasslands & Mangroves": [9, 14],
+    "Mediterranean Forests, Woodlands & Scrub": [12],
+    "Deserts & Xeric Shrublands": [13],
+}
 # Size classes: label and lower bound (km² of land of the largest polygon part)
 SIZE_CLASSES = {
     "under 100": 0,
@@ -503,6 +513,12 @@ def biome_names(biomes):
     return pd.Series(biomes).map(BIOME_LABELS).fillna(NO_BIOME)
 
 
+def biome_group_names(biomes):
+    """BIOME_GROUPS name of each BIOME_NUM, or NO_BIOME for 0 (no ecoregion)."""
+    group_of = {num: name for name, nums in BIOME_GROUPS.items() for num in nums}
+    return pd.Series(biomes).map(group_of).fillna(NO_BIOME)
+
+
 def size_classes(sizes):
     """SIZE_CLASSES label of each size (a Series of km² of land), NaN where unknown.
     Class bounds fall on size bin edges, so a bin's lower bound gives its class."""
@@ -523,13 +539,15 @@ def year_classes(years):
 
 def tag_groups(tag_table):
     """The group of each tag_sums row under each tag, labelled as treatment cells'
-    tags are: iucn_cat (IUCN_ORDER, else IUCN_OTHER), biome (biome_names), size_class
-    (size_classes of the size bin's lower bound) and year_class (year_classes)."""
+    tags are: iucn_cat (IUCN_ORDER, else IUCN_OTHER), biome (biome_names),
+    biome_group (biome_group_names), size_class (size_classes of the size bin's lower
+    bound) and year_class (year_classes)."""
     iucn_labels = dict(enumerate(IUCN_ORDER, start=1))
     return pd.DataFrame(
         {
             "iucn_cat": tag_table["iucn_rank"].map(iucn_labels).fillna(IUCN_OTHER),
             "biome": biome_names(tag_table["biome"]),
+            "biome_group": biome_group_names(tag_table["biome"]),
             "size_class": size_classes(tag_table["size_min_km2"]),
             "year_class": year_classes(tag_table["year"]),
         }
@@ -539,12 +557,15 @@ def tag_groups(tag_table):
 def cell_groups(cells, cells_df):
     """Each treatment cell's group under each tag, indexed by cell_ID and labelled as
     tag_groups labels the tag sums: iucn_cat (country_cells.tag_treatment_cells),
-    biome (biome_names), size_class (size_classes of largest_part_km2) and year_class
-    (year_classes of designation_year). cells: build_site_cells of the tagged
-    treatment cells and the control cells; cells_df: their covariates."""
+    biome (biome_names), biome_group (biome_group_names), size_class (size_classes of
+    largest_part_km2) and year_class (year_classes of designation_year). cells:
+    build_site_cells of the tagged treatment cells and the control cells; cells_df:
+    their covariates."""
     treat = cells[cells["protected"] == 1].set_index("cell_ID")
+    biomes = cells_df.set_index("cell_ID")["biome"]
     return treat[["iucn_cat"]].assign(
-        biome=biome_names(cells_df.set_index("cell_ID")["biome"]),
+        biome=biome_names(biomes),
+        biome_group=biome_group_names(biomes),
         size_class=size_classes(treat["largest_part_km2"]),
         year_class=year_classes(treat["designation_year"]),
     )
