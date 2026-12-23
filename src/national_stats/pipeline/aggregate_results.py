@@ -12,9 +12,11 @@ NATIONAL_GLOBAL_RESULTS_PREFIX, written to the same prefix:
 - world_balance.csv: covered vs uncovered protected land (pooled absolute scores and
   area-weighted mean treatment-cell covariates), and the area-weighted signed SMD after
   matching of each covariate over the included countries;
-- group_results.csv: the same as the world for each IUCN category and biome: absolute
-  scores pooled from the tag sums, relative results combined from the country × group
-  rows that pass the gate, and the tier.
+- group_results.csv: the world's result again (tag "world"); the same for each continent
+  (CONTINENTS), combining its countries whole as the world does; and for each IUCN
+  category, biome, size class and designation-year class: absolute scores pooled from
+  the tag sums, relative results combined from the country × group rows that pass the
+  gate, and the tier.
 
 The gate is GATE_COLUMNS less any checks given with --without (e.g. --without
 representative), applied to every country and country × group row; national tiers are
@@ -53,6 +55,8 @@ WORLD_RESULTS = f"{PREFIX}world_results.csv"
 NATIONAL_TIER_SHARES = f"{PREFIX}national_tier_shares.csv"
 WORLD_BALANCE = f"{PREFIX}world_balance.csv"
 GROUP_RESULTS = f"{PREFIX}group_results.csv"
+# Continent of each country (UN M49, Americas split; areas M49 lacks by location)
+CONTINENTS = _SRC / "national_stats" / "continents.csv"
 # Columns the combining reads, missing when no row has relative results
 RELATIVE_COLUMNS = [
     "mean_pair_habitat_weight",
@@ -119,7 +123,8 @@ def world_tables(rows, checks):
 
 
 def group_table(group_rows, tag_rows, checks):
-    """Absolute and relative results and the tier of each IUCN category and biome."""
+    """Absolute and relative results and the tier of each group of each tag (IUCN
+    category, biome, size class and designation-year class)."""
     relative = group_results(group_rows, passes_gate(group_rows, checks))
     tag_keys = tag_groups(tag_rows)
     frames = []
@@ -139,6 +144,37 @@ def group_table(group_rows, tag_rows, checks):
     return pd.concat(frames, ignore_index=True)
 
 
+def continents(countries):
+    """Each country's continent (CONTINENTS), indexed like countries."""
+    table = pd.read_csv(CONTINENTS, dtype={"country": str}).set_index("country")
+    missing = countries.difference(table.index)
+    if len(missing):
+        raise ValueError(f"No continent in {CONTINENTS} for {', '.join(missing)}")
+    return table.loc[countries, "continent"]
+
+
+def region_table(rows, checks, regions, tag):
+    """combined_result of the national rows in each region (regions: each row's
+    region), as group_table rows of tag."""
+    included = passes_gate(rows, checks)
+    table = (
+        pd.DataFrame(
+            {
+                region: combined_result(
+                    rows[regions == region], included[regions == region]
+                )
+                for region in regions.unique()
+            }
+        )
+        .T.infer_objects()
+        .rename_axis("group")
+        .reset_index()
+    )
+    table.insert(0, "tag", tag)
+    table["tier_name"] = table["tier"].map(TIER_NAMES)
+    return table.sort_values("abs_land_km2", ascending=False)
+
+
 def aggregate_results(checks=GATE_COLUMNS, prefix=PREFIX):
     """World, national tier share, balance and group tables."""
     # Codes like 113 stay text
@@ -152,7 +188,15 @@ def aggregate_results(checks=GATE_COLUMNS, prefix=PREFIX):
     )
     tag_rows = pd.read_parquet(f"{prefix}tag_sums.parquet")
     world, shares, balance = world_tables(rows, checks)
-    return world, shares, balance, group_table(group_rows, tag_rows, checks)
+    groups = pd.concat(
+        [
+            region_table(rows, checks, pd.Series("world", index=rows.index), "world"),
+            region_table(rows, checks, continents(rows.index), "continent"),
+            group_table(group_rows, tag_rows, checks),
+        ],
+        ignore_index=True,
+    )
+    return world, shares, balance, groups
 
 
 if __name__ == "__main__":

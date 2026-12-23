@@ -132,7 +132,13 @@ Each country's treatment sample size is proportional to its protected land area 
 
 `aggregate.py`, run by `pipeline/aggregate_results.py`.
 
-**Combine the scores, then apply the tier rules; never combine tiers.** The world's protected land is treated as one site: its four scores combine the national scores, and the same thresholds, δ and tables give it a tier. IUCN categories and biomes work the same way.
+**Combine the scores, then apply the tier rules; never combine tiers.** The world's protected land is treated as one site: its four scores combine the national scores, and the same thresholds, δ and tables give it a tier. Continents combine their countries the same way, and IUCN categories, biomes, size classes and designation-year classes combine their groups the same way.
+
+`group_results.csv` holds every grouping, one row per group: the world, continents, IUCN categories, biomes, size classes and designation-year classes. Absolute loss is saved both over the window and per year (`abs_loss_pct_per_year`, what the tier judges).
+
+- **Size classes** (`country_absolute.SIZE_CLASSES`) by the land of the largest polygon part: under 100, 100–1,000, 1,000–10,000 and 10,000+ km². Smaller classes had too few matched cells for relative results.
+- **Designation-year classes** (`country_absolute.year_classes`): before 1950, then decades from the 1950s to the 2000s, 2010–2017, and "year unknown" for land dated only by the 2017 snapshot.
+- **Continents** (`continents.csv`): UN M49 regions with the Americas split into North America (with Central America and the Caribbean) and South America; Russia is in Europe. Areas M49 lacks (disputed areas, Kosovo, Taiwan) are placed by location. Each country counts whole in one continent, territories included (French Guiana counts with France, in Europe), since relative results can't be split.
 
 | Score | Combined as |
 | --- | --- |
@@ -173,6 +179,7 @@ Earth Engine assets in `projects/tpara-512319/assets/`, built before a run. The 
 ## To be decided in post-processing
 
 The run saves what these need:
-1. **PA size class and designation year boundaries.** Cells save the land of their largest polygon part and their designation year, and the tag sums save both in fine bins.
-2. **The representativeness gate,** a parameter of `cleaned_results.py` and `aggregate_results.py`.
-3. **Regions and combining territories with their parent country,** from the national rows and `parent_iso3`.
+1. **The representativeness gate,** a parameter of `cleaned_results.py` and `aggregate_results.py`.
+2. **Combining territories with their parent country,** from the national rows and `parent_iso3`.
+
+Size classes, designation-year classes and regions (continents) were decided on 2026-12-23 (*Aggregation*).

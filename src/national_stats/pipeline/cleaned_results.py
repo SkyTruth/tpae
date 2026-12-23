@@ -3,12 +3,14 @@ Per-country results of the national run, from the tables unchunker.py merged int
 NATIONAL_GLOBAL_RESULTS_PREFIX and each country's saved match tables and scored pairs,
 written to the same prefix:
 - national_results.csv: one row per country with absolute results: its name and parent
-  country, its absolute scores and area and intactness sums, for a country with
+  country, its absolute scores (with absolute loss per year, loss_pct_per_year) and
+  area and intactness sums, for a country with
   relative results its country_summary (match diagnostics and gate checks, signed
   covariate balance, and relative condition, relative loss and avoided loss with SEs
   and CIs), its tier (aggregate.country_result), and, for a country without relative
   results in its tier, why (abs_only_reason);
-- country_group_results.csv: one row per country × group (IUCN category and biome):
+- country_group_results.csv: one row per country × group (IUCN category, biome, size
+  class and designation-year class):
   the group's protected land from the tag sums and, for a country with relative
   results, the group's own summary (group_summaries). A country without relative
   results gets land-only rows, so its groups count against coverage.
@@ -189,6 +191,8 @@ def country_rows(country, tables, checks):
         "parent_iso3": tables["parent_iso3"].get(country),
         **absolute.drop("error", errors="ignore").to_dict(),
         "area_km2": absolute["site_land_area_km2"],
+        # Absolute loss as the tier judged it
+        "loss_pct_per_year": tier["abs_loss_pct_per_year"],
         **(summary or {}),
         **{field: tier[field] for field in TIER_FIELDS},
         "tier_name": TIER_NAMES[tier["tier"]],

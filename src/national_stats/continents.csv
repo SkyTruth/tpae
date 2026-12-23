@@ -1,0 +1,218 @@
+country,name,continent,source
+111,Abyei,Africa,by location
+112,Aksai Chin,Asia,by location
+113,CH-IN,Asia,by location
+114,Demchok,Asia,by location
+115,Dragonja,Europe,by location
+116,Dramana-Shakatoe,Africa,by location
+117,Falkland Islands (UK),South America,by location
+118,Gaza Strip,Asia,by location
+119,Kalapani,Asia,by location
+120,Isla Brasilera,South America,by location
+121,Siachen-Saltoro,Asia,by location
+122,Koualou,Africa,by location
+123,Liancourt Rocks,Asia,by location
+124,No Man's Land,Asia,by location
+125,Paracel Is,Asia,by location
+126,Sanafir & Tiran Is.,Asia,by location
+127,Senkakus,Asia,by location
+128,Spratly Is,Asia,by location
+129,West Bank,Asia,by location
+AFG,Afghanistan,Asia,UN M49
+AGO,Angola,Africa,UN M49
+ALB,Albania,Europe,UN M49
+AND,Andorra,Europe,UN M49
+ARE,United Arab Emirates,Asia,UN M49
+ARG,Argentina,South America,UN M49
+ARM,Armenia,Asia,UN M49
+ATG,Antigua & Barbuda,North America,UN M49
+AUS,Australia,Oceania,UN M49
+AUT,Austria,Europe,UN M49
+AZE,Azerbaijan,Asia,UN M49
+BDI,Burundi,Africa,UN M49
+BEL,Belgium,Europe,UN M49
+BEN,Benin,Africa,UN M49
+BFA,Burkina Faso,Africa,UN M49
+BGD,Bangladesh,Asia,UN M49
+BGR,Bulgaria,Europe,UN M49
+BHR,Bahrain,Asia,UN M49
+BHS,"Bahamas, The",North America,UN M49
+BIH,Bosnia & Herzegovina,Europe,UN M49
+BLR,Belarus,Europe,UN M49
+BLZ,Belize,North America,UN M49
+BOL,Bolivia,South America,UN M49
+BRA,Brazil,South America,UN M49
+BRB,Barbados,North America,UN M49
+BRN,Brunei,Asia,UN M49
+BTN,Bhutan,Asia,UN M49
+BWA,Botswana,Africa,UN M49
+CAF,Central African Rep,Africa,UN M49
+CAN,Canada,North America,UN M49
+CHE,Switzerland,Europe,UN M49
+CHL,Chile,South America,UN M49
+CHN,China,Asia,UN M49
+CIV,Cote d'Ivoire,Africa,UN M49
+CMR,Cameroon,Africa,UN M49
+COD,"Congo, Dem Rep of the",Africa,UN M49
+COG,"Congo, Rep of the",Africa,UN M49
+COL,Colombia,South America,UN M49
+COM,Comoros,Africa,UN M49
+CPV,Cabo Verde,Africa,UN M49
+CRI,Costa Rica,North America,UN M49
+CUB,Cuba,North America,UN M49
+CYP,Cyprus,Asia,UN M49
+CZE,Czechia,Europe,UN M49
+DEU,Germany,Europe,UN M49
+DJI,Djibouti,Africa,UN M49
+DMA,Dominica,North America,UN M49
+DNK,Denmark,Europe,UN M49
+DOM,Dominican Republic,North America,UN M49
+DZA,Algeria,Africa,UN M49
+ECU,Ecuador,South America,UN M49
+EGY,Egypt,Africa,UN M49
+ERI,Eritrea,Africa,UN M49
+ESH,Western Sahara,Africa,UN M49
+ESP,Spain,Europe,UN M49
+EST,Estonia,Europe,UN M49
+ETH,Ethiopia,Africa,UN M49
+FIN,Finland,Europe,UN M49
+FJI,Fiji,Oceania,UN M49
+FRA,France,Europe,UN M49
+FSM,"Micronesia, Fed States of",Oceania,UN M49
+GAB,Gabon,Africa,UN M49
+GBR,United Kingdom,Europe,UN M49
+GEO,Georgia,Asia,UN M49
+GHA,Ghana,Africa,UN M49
+GIN,Guinea,Africa,UN M49
+GMB,"Gambia, The",Africa,UN M49
+GNB,Guinea-Bissau,Africa,UN M49
+GNQ,Equatorial Guinea,Africa,UN M49
+GRC,Greece,Europe,UN M49
+GRD,Grenada,North America,UN M49
+GRL,Greenland,North America,UN M49
+GTM,Guatemala,North America,UN M49
+GUY,Guyana,South America,UN M49
+HND,Honduras,North America,UN M49
+HRV,Croatia,Europe,UN M49
+HTI,Haiti,North America,UN M49
+HUN,Hungary,Europe,UN M49
+IDN,Indonesia,Asia,UN M49
+IND,India,Asia,UN M49
+IRL,Ireland,Europe,UN M49
+IRN,Iran,Asia,UN M49
+IRQ,Iraq,Asia,UN M49
+ISL,Iceland,Europe,UN M49
+ISR,Israel,Asia,UN M49
+ITA,Italy,Europe,UN M49
+JAM,Jamaica,North America,UN M49
+JOR,Jordan,Asia,UN M49
+JPN,Japan,Asia,UN M49
+KAZ,Kazakhstan,Asia,UN M49
+KEN,Kenya,Africa,UN M49
+KGZ,Kyrgyzstan,Asia,UN M49
+KHM,Cambodia,Asia,UN M49
+KIR,Kiribati,Oceania,UN M49
+KNA,St Kitts & Nevis,North America,UN M49
+KOR,"Korea, South",Asia,UN M49
+KWT,Kuwait,Asia,UN M49
+LAO,Laos,Asia,UN M49
+LBN,Lebanon,Asia,UN M49
+LBR,Liberia,Africa,UN M49
+LBY,Libya,Africa,UN M49
+LCA,St Lucia,North America,UN M49
+LIE,Liechtenstein,Europe,UN M49
+LKA,Sri Lanka,Asia,UN M49
+LSO,Lesotho,Africa,UN M49
+LTU,Lithuania,Europe,UN M49
+LUX,Luxembourg,Europe,UN M49
+LVA,Latvia,Europe,UN M49
+MAR,Morocco,Africa,UN M49
+MCO,Monaco,Europe,UN M49
+MDA,Moldova,Europe,UN M49
+MDG,Madagascar,Africa,UN M49
+MDV,Maldives,Asia,UN M49
+MEX,Mexico,North America,UN M49
+MHL,Marshall Is,Oceania,UN M49
+MKD,Macedonia,Europe,UN M49
+MLI,Mali,Africa,UN M49
+MLT,Malta,Europe,UN M49
+MMR,Burma,Asia,UN M49
+MNE,Montenegro,Europe,UN M49
+MNG,Mongolia,Asia,UN M49
+MOZ,Mozambique,Africa,UN M49
+MRT,Mauritania,Africa,UN M49
+MUS,Mauritius,Africa,UN M49
+MWI,Malawi,Africa,UN M49
+MYS,Malaysia,Asia,UN M49
+NAM,Namibia,Africa,UN M49
+NER,Niger,Africa,UN M49
+NGA,Nigeria,Africa,UN M49
+NIC,Nicaragua,North America,UN M49
+NLD,Netherlands,Europe,UN M49
+NOR,Norway,Europe,UN M49
+NPL,Nepal,Asia,UN M49
+NRU,Nauru,Oceania,UN M49
+NZL,New Zealand,Oceania,UN M49
+OMN,Oman,Asia,UN M49
+PAK,Pakistan,Asia,UN M49
+PAN,Panama,North America,UN M49
+PER,Peru,South America,UN M49
+PHL,Philippines,Asia,UN M49
+PLW,Palau,Oceania,UN M49
+PNG,Papua New Guinea,Oceania,UN M49
+POL,Poland,Europe,UN M49
+PRK,"Korea, North",Asia,UN M49
+PRT,Portugal,Europe,UN M49
+PRY,Paraguay,South America,UN M49
+QAT,Qatar,Asia,UN M49
+ROU,Romania,Europe,UN M49
+RUS,Russia,Europe,UN M49
+RWA,Rwanda,Africa,UN M49
+SAU,Saudi Arabia,Asia,UN M49
+SDN,Sudan,Africa,UN M49
+SEN,Senegal,Africa,UN M49
+SGP,Singapore,Asia,UN M49
+SLB,Solomon Is,Oceania,UN M49
+SLE,Sierra Leone,Africa,UN M49
+SLV,El Salvador,North America,UN M49
+SMR,San Marino,Europe,UN M49
+SOM,Somalia,Africa,UN M49
+SRB,Serbia,Europe,UN M49
+SSD,South Sudan,Africa,UN M49
+STP,Sao Tome & Principe,Africa,UN M49
+SUR,Suriname,South America,UN M49
+SVK,Slovakia,Europe,UN M49
+SVN,Slovenia,Europe,UN M49
+SWE,Sweden,Europe,UN M49
+SWZ,Swaziland,Africa,UN M49
+SYC,Seychelles,Africa,UN M49
+SYR,Syria,Asia,UN M49
+TCD,Chad,Africa,UN M49
+TGO,Togo,Africa,UN M49
+THA,Thailand,Asia,UN M49
+TJK,Tajikistan,Asia,UN M49
+TKM,Turkmenistan,Asia,UN M49
+TLS,Timor-Leste,Asia,UN M49
+TON,Tonga,Oceania,UN M49
+TTO,Trinidad & Tobago,North America,UN M49
+TUN,Tunisia,Africa,UN M49
+TUR,Turkey,Asia,UN M49
+TUV,Tuvalu,Oceania,UN M49
+TWN,Taiwan,Asia,by location
+TZA,Tanzania,Africa,UN M49
+UGA,Uganda,Africa,UN M49
+UKR,Ukraine,Europe,UN M49
+URY,Uruguay,South America,UN M49
+USA,United States,North America,UN M49
+UZB,Uzbekistan,Asia,UN M49
+VAT,Vatican City,Europe,UN M49
+VCT,St Vincent & the Grenadines,North America,UN M49
+VEN,Venezuela,South America,UN M49
+VNM,Vietnam,Asia,UN M49
+VUT,Vanuatu,Oceania,UN M49
+WSM,Samoa,Oceania,UN M49
+XKX,Kosovo,Europe,by location
+YEM,Yemen,Asia,UN M49
+ZAF,South Africa,Africa,UN M49
+ZMB,Zambia,Africa,UN M49
+ZWE,Zimbabwe,Africa,UN M49

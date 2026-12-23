@@ -38,8 +38,9 @@ def passes_gate(rows, checks=GATE_COLUMNS):
 
 def pool_absolute(rows):
     """Absolute scores of the rows' protected land pooled as one site, from their
-    SUM_COLUMNS: land_km2, extent, intactness, condition and loss_pct_site (over the
-    window), as absolute_effectiveness.py computes them for a site."""
+    SUM_COLUMNS: land_km2, extent, intactness, condition, loss_pct_site (over the
+    window) and loss_pct_per_year (as the tier rules judge it), as
+    absolute_effectiveness.py computes them for a site."""
     s = rows[SUM_COLUMNS].sum()
     extent = min(s["habitat_end_km2"] / s["land_km2"], 1)
     intactness = (
@@ -52,6 +53,7 @@ def pool_absolute(rows):
         "intactness": intactness,
         "condition": extent * intactness,
         "loss_pct_site": loss_share * 100,
+        "loss_pct_per_year": loss_share * 100 / YEARS,
     }
 
 
@@ -129,7 +131,7 @@ def combined_tier(absolute, relative, rules=RULES):
         [
             {
                 "condition": absolute["condition"],
-                "loss_pct_site_per_year": absolute["loss_pct_site"] / YEARS,
+                "loss_pct_site_per_year": absolute["loss_pct_per_year"],
                 "balanced": assessed,
                 "representative": assessed,
                 "scores_in_range": assessed,

@@ -41,6 +41,7 @@ from sites.site_selector import (
 from utils.retries import with_retries
 from utils.variables import (
     ANALYSIS_END_YR,
+    ANALYSIS_START_YR,
     BIOME_ASSET_ID,
     BIOME_LABELS,
     EE_CRS_METERS,
@@ -80,6 +81,19 @@ SIZE_BINS_PER_DECADE = 10
 SIZE_BIN_OF_1_KM2 = 50
 # Biome group of protected land outside every RESOLVE ecoregion (tag code biome 0)
 NO_BIOME = "no biome"
+# Size classes: label and lower bound (km² of land of the largest polygon part)
+SIZE_CLASSES = {
+    "under 100": 0,
+    "100-1,000": 100,
+    "1,000-10,000": 1_000,
+    "10,000+": 10_000,
+}
+# Designation-year classes are decades, with years before FIRST_DECADE together
+FIRST_DECADE = 1950
+# The last class runs from LAST_DECADE to the year before the analysis starts
+LAST_DECADE = 2010
+# Year class of land without a designation year
+YEAR_UNKNOWN = "year unknown"
 
 processor = DataProcessor.from_gee_defaults()
 condition_analyzer = HabitatConditionAnalyzer()
@@ -489,26 +503,50 @@ def biome_names(biomes):
     return pd.Series(biomes).map(BIOME_LABELS).fillna(NO_BIOME)
 
 
+def size_classes(sizes):
+    """SIZE_CLASSES label of each size (a Series of km² of land), NaN where unknown.
+    Class bounds fall on size bin edges, so a bin's lower bound gives its class."""
+    bounds = [*SIZE_CLASSES.values(), np.inf]
+    return pd.cut(sizes, bounds, right=False, labels=list(SIZE_CLASSES)).astype(object)
+
+
+def year_classes(years):
+    """Designation-year class of each year (a Series): its decade, "before
+    FIRST_DECADE", LAST_DECADE to the year before ANALYSIS_START_YR, or YEAR_UNKNOWN
+    where NaN."""
+    labels = (years // 10 * 10).map(lambda decade: f"{decade:.0f}s")
+    labels[years < FIRST_DECADE] = f"before {FIRST_DECADE}"
+    labels[years >= LAST_DECADE] = f"{LAST_DECADE}-{ANALYSIS_START_YR - 1}"
+    labels[years.isna()] = YEAR_UNKNOWN
+    return labels
+
+
 def tag_groups(tag_table):
     """The group of each tag_sums row under each tag, labelled as treatment cells'
-    tags are: iucn_cat (IUCN_ORDER, else IUCN_OTHER) and biome (biome_names)."""
+    tags are: iucn_cat (IUCN_ORDER, else IUCN_OTHER), biome (biome_names), size_class
+    (size_classes of the size bin's lower bound) and year_class (year_classes)."""
     iucn_labels = dict(enumerate(IUCN_ORDER, start=1))
     return pd.DataFrame(
         {
             "iucn_cat": tag_table["iucn_rank"].map(iucn_labels).fillna(IUCN_OTHER),
             "biome": biome_names(tag_table["biome"]),
+            "size_class": size_classes(tag_table["size_min_km2"]),
+            "year_class": year_classes(tag_table["year"]),
         }
     )
 
 
 def cell_groups(cells, cells_df):
     """Each treatment cell's group under each tag, indexed by cell_ID and labelled as
-    tag_groups labels the tag sums: iucn_cat (country_cells.tag_treatment_cells) and
-    biome (biome_names). cells: build_site_cells of the tagged treatment cells and the
-    control cells; cells_df: their covariates."""
+    tag_groups labels the tag sums: iucn_cat (country_cells.tag_treatment_cells),
+    biome (biome_names), size_class (size_classes of largest_part_km2) and year_class
+    (year_classes of designation_year). cells: build_site_cells of the tagged
+    treatment cells and the control cells; cells_df: their covariates."""
     treat = cells[cells["protected"] == 1].set_index("cell_ID")
     return treat[["iucn_cat"]].assign(
-        biome=biome_names(cells_df.set_index("cell_ID")["biome"])
+        biome=biome_names(cells_df.set_index("cell_ID")["biome"]),
+        size_class=size_classes(treat["largest_part_km2"]),
+        year_class=year_classes(treat["designation_year"]),
     )
 
 
